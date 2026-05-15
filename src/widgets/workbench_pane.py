@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Qt, QThread, Signal, QEvent, QPoint
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QStackedWidget, QComboBox,
     QSizePolicy, QTabWidget, QPlainTextEdit, QToolButton, QPushButton, QTextBrowser, QMenu, QLineEdit,
-    QApplication, QColorDialog, QMessageBox,
+    QApplication, QColorDialog, QMessageBox, QInputDialog,
 )
 from PySide6.QtGui import QIcon, QAction, QActionGroup, QColor, QShortcut
 
@@ -1256,6 +1256,69 @@ class WorkbenchPane(QFrame):
         for tw in tabs:
             self._resource_meta(tw)["group_header_pinned"] = target
 
+    def _assign_resource_tab_group(self, widget):
+        if not self._is_resource_widget(widget):
+            return
+        meta = self._resource_meta(widget)
+        existing_names = []
+        seen = set()
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if not self._is_resource_widget(tw):
+                continue
+            m = self._resource_meta(tw)
+            gid = str(m.get("group_id") or "").strip()
+            gname = str(m.get("group_name") or "").strip()
+            candidate = gname or gid
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                existing_names.append(candidate)
+        current_name = str(meta.get("group_name") or meta.get("group_id") or "").strip()
+        if current_name and current_name not in seen:
+            existing_names.insert(0, current_name)
+        text, ok = QInputDialog.getItem(
+            self,
+            "设置标签分组",
+            "分组名称（可直接输入新名称）：",
+            existing_names,
+            0,
+            True,
+        )
+        if not ok:
+            return
+        group_name = str(text or "").strip()
+        if not group_name:
+            return
+        norm = group_name.casefold()
+        group_id = ""
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if not self._is_resource_widget(tw):
+                continue
+            m = self._resource_meta(tw)
+            ex_name = str(m.get("group_name") or "").strip()
+            ex_id = str(m.get("group_id") or "").strip()
+            if ex_name and ex_name.casefold() == norm:
+                group_id = ex_id or ex_name
+                break
+            if not ex_name and ex_id and ex_id.casefold() == norm:
+                group_id = ex_id
+                break
+        if not group_id:
+            group_id = group_name
+        meta["group_id"] = group_id
+        meta["group_name"] = group_name
+        self._refresh_tab_colors()
+
+    def _clear_resource_tab_group(self, widget):
+        if not self._is_resource_widget(widget):
+            return
+        meta = self._resource_meta(widget)
+        meta["group_id"] = ""
+        meta["group_name"] = ""
+        meta["group_header_pinned"] = False
+        self._refresh_tab_colors()
+
     def _on_resource_tab_bar_context_menu(self, pos: QPoint):
         tab_bar = self.resource_tabs.tabBar()
         idx = tab_bar.tabAt(pos)
@@ -1387,6 +1450,13 @@ class WorkbenchPane(QFrame):
         pin_act.setChecked(bool(meta.get("pinned")))
         pin_act.triggered.connect(lambda checked=False, tw=widget: self._set_resource_tab_pinned(tw, checked))
         menu.addAction(pin_act)
+        set_group = QAction("设置标签分组...", menu)
+        set_group.triggered.connect(lambda *_a, tw=widget: self._assign_resource_tab_group(tw))
+        menu.addAction(set_group)
+        clear_group = QAction("取消标签分组", menu)
+        clear_group.setEnabled(bool(str(meta.get("group_id") or "").strip() or str(meta.get("group_name") or "").strip()))
+        clear_group.triggered.connect(lambda *_a, tw=widget: self._clear_resource_tab_group(tw))
+        menu.addAction(clear_group)
         group_tabs = self._tabs_in_same_group(widget)
         group_id = str(meta.get("group_id") or "").strip()
         group_name = str(meta.get("group_name") or "").strip() or group_id
