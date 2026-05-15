@@ -64,6 +64,10 @@ from utils.native_shell_menu import (
 )
 from utils.special_paths import is_this_pc_path
 from utils.performance_metrics import PerformanceMetrics
+try:
+    from shiboken6 import isValid as _is_qobj_valid
+except Exception:
+    _is_qobj_valid = None
 
 
 EXPLORER_VIEW_MODES = (
@@ -1993,8 +1997,8 @@ class FileManagerWidget(QWidget):
         返回 True 表示已使用原生菜单（无论用户最终是否选择了命令），调用方应跳过 Qt 回退。
         返回 False 表示原生菜单不可用，调用方应继续使用现有 Qt 菜单。
         """
-        # 紧急保护：原生 Shell 右键菜单在部分机器/扩展组合上会卡住 UI。
-        # 默认关闭，需显式开启配置 ``enable_native_shell_context_menu`` 才尝试调用。
+        # Win32 原生 Shell 右键菜单优先：仅在显式开启配置时启用（稳定性优先）。
+        # 开启后会优先走原生菜单；未开启或原生不可用时自动回退 Qt 菜单。
         if not bool(self._config_get("enable_native_shell_context_menu", False)):
             return False
         if not NATIVE_MENU_AVAILABLE:
@@ -2102,6 +2106,8 @@ class FileManagerWidget(QWidget):
             self._current_dir = os.path.abspath(folder_path) if folder_path else ""
 
     def load_files(self, files):
+        if not self._is_ui_alive():
+            return
         batch_size = len(files or [])
         self._perf_metrics.count("file_manager.load_files.count", batch_size=batch_size)
         self._perf_metrics.start("file_manager.load_files")
@@ -2118,6 +2124,8 @@ class FileManagerWidget(QWidget):
         self._perf_metrics.finish("file_manager.load_files", batch_size=batch_size)
 
     def _restore_columns_after_model_change(self, apply_sort=True):
+        if not self._is_ui_alive():
+            return
         self._restore_column_config(apply_sort=apply_sort)
         if getattr(self, "current_view_mode", "detail") in EXPLORER_SINGLE_COLUMN_VIEW_MODES:
             self._fit_name_column_to_viewport()
@@ -2301,6 +2309,8 @@ class FileManagerWidget(QWidget):
         self.list_view.setSpacing(2 if mode == "content" else 4)
 
     def _fit_name_column_to_viewport(self):
+        if not self._is_ui_alive():
+            return
         width = max(180, self.table_view.viewport().width() - 2)
         if width <= 0:
             width = max(180, self.table_view.width() - 2)
@@ -2313,6 +2323,8 @@ class FileManagerWidget(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if not self._is_ui_alive():
+            return
         if self.current_view_mode in EXPLORER_SINGLE_COLUMN_VIEW_MODES:
             QTimer.singleShot(0, self._fit_name_column_to_viewport)
             QTimer.singleShot(0, self.list_view.doItemsLayout)
@@ -2582,6 +2594,8 @@ class FileManagerWidget(QWidget):
                 self.table_view.setColumnWidth(col, int(width))
 
     def _restore_column_config(self, apply_sort=True):
+        if not self._is_ui_alive():
+            return
         max_col = max(0, self.table_model.columnCount() - 1)
         forced = self._forced_hidden_by_view_mode()
         if self.config_manager is None:
@@ -2694,3 +2708,11 @@ class FileManagerWidget(QWidget):
                 self.table_view.sortByColumn(sort_column, sort_order)
         finally:
             self._restoring_columns = False
+    def _is_ui_alive(self) -> bool:
+        if _is_qobj_valid is not None and not _is_qobj_valid(self):
+            return False
+        if not hasattr(self, "table_view") or not hasattr(self, "list_view"):
+            return False
+        if _is_qobj_valid is None:
+            return True
+        return _is_qobj_valid(self.table_view) and _is_qobj_valid(self.list_view)
