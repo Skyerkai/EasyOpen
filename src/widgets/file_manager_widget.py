@@ -121,6 +121,13 @@ def normalize_explorer_view_mode(mode: str) -> str:
     return mode if mode in EXPLORER_VIEW_MODES else "detail"
 
 
+def normalize_resource_density(density: str) -> str:
+    normalized = (density or "standard").strip().lower()
+    if normalized == "normal":
+        normalized = "standard"
+    return normalized if normalized in {"compact", "standard", "comfortable"} else "standard"
+
+
 class DraggableTableView(QTableView):
     """Table view with file drag/drop、橡皮筋框选、中键新标签。"""
 
@@ -2124,15 +2131,21 @@ class FileManagerWidget(QWidget):
         self.proxy_model.set_show_hidden(show)
 
     def _detail_row_height(self) -> int:
-        density = "normal"
-        if self.config_manager is not None:
-            try:
-                density = self.config_manager.get("resource_detail_row_density", "normal") or "normal"
-            except Exception:
-                density = "normal"
-        extra = {"compact": 6, "normal": 10, "comfortable": 14}.get(str(density), 10)
+        density = self._resource_density()
+        extra = {"compact": 6, "standard": 10, "comfortable": 14}.get(density, 10)
         metrics = self.table_view.fontMetrics() if hasattr(self, "table_view") else self.fontMetrics()
         return max(34, metrics.lineSpacing() + extra, 16 + extra)
+
+    def _resource_density(self) -> str:
+        raw = "standard"
+        if self.config_manager is not None:
+            try:
+                raw = self.config_manager.get("resource_density", None)
+                if not raw:
+                    raw = self.config_manager.get("resource_detail_row_density", "standard")
+            except Exception:
+                raw = "standard"
+        return normalize_resource_density(str(raw))
 
     def set_view_mode(self, mode: str):
         mode = normalize_explorer_view_mode(mode)
@@ -2144,12 +2157,13 @@ class FileManagerWidget(QWidget):
         self.table_view.setAlternatingRowColors(False)
         self.table_view.setShowGrid(False)
         self.table_view.setWordWrap(mode in EXPLORER_ICON_VIEW_MODES)
+        density = self._resource_density()
         row_heights = {
             "xlarge_icons": 280,
             "large_icons": 144,
             "medium_icons": 88,
-            "small_icons": 40,
-            "list": 28,
+            "small_icons": {"compact": 36, "standard": 40, "comfortable": 44}[density],
+            "list": {"compact": 26, "standard": 28, "comfortable": 32}[density],
             "detail": self._detail_row_height(),
             "tiles": 80,
             "content": 64,
@@ -2157,8 +2171,10 @@ class FileManagerWidget(QWidget):
         self.table_view.verticalHeader().setDefaultSectionSize(row_heights.get(mode, 32))
         self.proxy_model._sort_mode = "name"
         if hasattr(self, "_file_delegate") and self._file_delegate is not None:
+            self._file_delegate.set_density(density)
             self._file_delegate.set_view_mode(mode)
         if hasattr(self, "_list_delegate") and self._list_delegate is not None:
+            self._list_delegate.set_density(density)
             self._list_delegate.set_view_mode(mode)
         self._configure_list_view_for_mode(mode)
         # 不在此处对列逐个 setColumnHidden(True/False) 再恢复，否则会短暂显示隐藏列并触发默认列宽，冲掉用户调整的宽度

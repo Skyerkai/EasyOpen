@@ -26,6 +26,7 @@ class WrappingTabBar(QTabBar):
 
     def __init__(self, parent=None, tab_width: int = 128):
         super().__init__(parent)
+        self._density = "standard"
         self._min_tab_width = 88
         self._tab_width = max(self._min_tab_width, int(tab_width))
         self._tab_height = 28
@@ -59,6 +60,23 @@ class WrappingTabBar(QTabBar):
     # ------------------------------------------------------------------
     def set_tab_width(self, width: int):
         self._tab_width = max(self._min_tab_width, int(width))
+        self._rebuild_layout()
+
+    def set_density(self, density: str):
+        normalized = (density or "standard").strip().lower()
+        if normalized == "normal":
+            normalized = "standard"
+        if normalized not in {"compact", "standard", "comfortable"}:
+            normalized = "standard"
+        self._density = normalized
+        profile = {
+            "compact": {"tab_h": 24, "min_w": 80},
+            "standard": {"tab_h": 28, "min_w": 88},
+            "comfortable": {"tab_h": 32, "min_w": 98},
+        }[self._density]
+        self._tab_height = profile["tab_h"]
+        self._min_tab_width = profile["min_w"]
+        self._tab_width = max(self._min_tab_width, self._tab_width)
         self._rebuild_layout()
 
     def set_tab_drag_exporter(self, callback) -> None:
