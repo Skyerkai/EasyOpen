@@ -1993,9 +1993,9 @@ class FileManagerWidget(QWidget):
         返回 True 表示已使用原生菜单（无论用户最终是否选择了命令），调用方应跳过 Qt 回退。
         返回 False 表示原生菜单不可用，调用方应继续使用现有 Qt 菜单。
         """
-        # 紧急保护：原生 Shell 右键菜单在部分机器/扩展组合上会卡住 UI。
-        # 默认关闭，需显式开启配置 ``enable_native_shell_context_menu`` 才尝试调用。
-        if not bool(self._config_get("enable_native_shell_context_menu", False)):
+        # Win32 原生 Shell 右键菜单优先：默认开启。
+        # 如需回退，可在配置中显式设置 enable_native_shell_context_menu = False。
+        if not bool(self._config_get("enable_native_shell_context_menu", True)):
             return False
         if not NATIVE_MENU_AVAILABLE:
             return False
