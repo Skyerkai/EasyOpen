@@ -1,8 +1,24 @@
 import os
 import shutil
 import platform
+import threading
 from pathlib import Path
-from typing import List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+
+@dataclass
+class FileMetadataSnapshot:
+    path: str
+    mtime: float
+    size: int
+    is_dir: bool
+    type_name: str
+    tags: Tuple[str, ...] = field(default_factory=tuple)
+
+
+_META_CACHE: Dict[str, FileMetadataSnapshot] = {}
+_META_LOCK = threading.Lock()
 
 
 class FileSystemHelper:
@@ -344,6 +360,49 @@ class FileSystemHelper:
             }
             return type_map.get(ext, '文件')
         return '未知'
+
+    @staticmethod
+    def get_metadata_snapshot(path: str, *, tags: Optional[List[str]] = None, force: bool = False) -> Optional[FileMetadataSnapshot]:
+        """统一元数据读取接口（带缓存），减少重复 stat 开销。"""
+        if not path:
+            return None
+        norm_path = os.path.normpath(path)
+        try:
+            st = os.stat(norm_path)
+            is_dir = bool(os.path.isdir(norm_path))
+        except OSError:
+            return None
+
+        cache_key = norm_path
+        cache_token = (st.st_mtime, st.st_size, int(is_dir))
+        with _META_LOCK:
+            current = _META_CACHE.get(cache_key)
+            if (not force) and current is not None and (current.mtime, current.size, int(current.is_dir)) == cache_token:
+                if tags is not None:
+                    current.tags = tuple(tags)
+                return current
+
+        snapshot = FileMetadataSnapshot(
+            path=norm_path,
+            mtime=st.st_mtime,
+            size=int(st.st_size),
+            is_dir=is_dir,
+            type_name=FileSystemHelper.get_file_type(norm_path),
+            tags=tuple(tags or ()),
+        )
+        with _META_LOCK:
+            _META_CACHE[cache_key] = snapshot
+            if len(_META_CACHE) > 20000:
+                _META_CACHE.clear()
+        return snapshot
+
+    @staticmethod
+    def invalidate_metadata(path: Optional[str] = None):
+        with _META_LOCK:
+            if not path:
+                _META_CACHE.clear()
+                return
+            _META_CACHE.pop(os.path.normpath(path), None)
 
     @staticmethod
     def is_same_drive(path1: str, path2: str) -> bool:

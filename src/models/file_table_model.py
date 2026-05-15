@@ -5,6 +5,7 @@ from typing import Any, List, Optional, Tuple
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QRunnable, Qt, QThreadPool, Signal
 
 from .file_item import FileItem
+from utils.file_system_helper import FileSystemHelper
 
 
 class _ItemCountDispatcher(QObject):
@@ -181,6 +182,7 @@ class FileTableModel(QAbstractTableModel):
         super().__init__(parent)
         self._all_files = list(files or [])
         self._files = []
+        self._initial_batch_size = 240
         self._batch_size = 1500
         self._columns = list(EXPLORER_COLUMN_CATALOG)
         self._column_id_to_index = {
@@ -470,12 +472,20 @@ class FileTableModel(QAbstractTableModel):
 
     def _fetch_batch(self, notify: bool = False):
         start = len(self._files)
-        end = min(start + self._batch_size, len(self._all_files))
+        batch_size = self._initial_batch_size if start == 0 else self._batch_size
+        end = min(start + batch_size, len(self._all_files))
         if end <= start:
             return
         if notify:
             self.beginInsertRows(QModelIndex(), start, end - 1)
-        self._files.extend(self._all_files[start:end])
+        next_files = self._all_files[start:end]
+        for fi in next_files:
+            snap = FileSystemHelper.get_metadata_snapshot(fi.path, tags=list(fi.tags or []))
+            if snap is None:
+                continue
+            fi.size = snap.size
+            fi.file_type = fi.file_type or snap.type_name
+        self._files.extend(next_files)
         if notify:
             self.endInsertRows()
 
