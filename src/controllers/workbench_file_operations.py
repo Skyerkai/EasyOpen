@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from widgets.paste_conflict_dialog import PasteConflictChoice, PasteConflictDialog, unique_destination_path
+from utils.performance_metrics import PerformanceMetrics
 
 
 class WorkbenchFileOperations:
@@ -17,6 +18,7 @@ class WorkbenchFileOperations:
 
     def __init__(self, window):
         self._w = window
+        self._perf_metrics = PerformanceMetrics(getattr(window, "config_manager", None))
 
     def perform_paste(self, target_dir: str) -> bool:
         w = self._w
@@ -36,6 +38,8 @@ class WorkbenchFileOperations:
         return self._paste_paths(src_paths, target_dir, action)
 
     def _paste_paths(self, src_paths: List[str], target_dir: str, action: str) -> bool:
+        self._perf_metrics.count("file_ops.paste.calls", batch_size=len(src_paths or []))
+        self._perf_metrics.start("file_ops.paste.elapsed")
         w = self._w
         # 先完成全部冲突对话框（无进度条），避免与 QProgressDialog 同时模态导致无法选择
         planned: List[Tuple[str, str, bool]] = []
@@ -89,6 +93,7 @@ class WorkbenchFileOperations:
             )
             w._last_queued_file_task_id = task.id
             w.status_bar.set_operation(f"已加入任务队列: {len(operations)} 项")
+            self._perf_metrics.finish("file_ops.paste.elapsed", batch_size=len(operations), queued=True)
             return True
 
         n = len(planned)
@@ -137,8 +142,10 @@ class WorkbenchFileOperations:
             if progress.wasCanceled():
                 msg += "（已取消）"
             w.status_bar.set_operation(msg)
+            self._perf_metrics.finish("file_ops.paste.elapsed", batch_size=n, success=success_count, fail=fail_count, canceled=progress.wasCanceled())
             return True
         w.status_bar.set_operation("粘贴失败或已取消")
+        self._perf_metrics.finish("file_ops.paste.elapsed", batch_size=n, success=0, fail=fail_count)
         return False
 
     def _resolve_dst(
@@ -241,8 +248,11 @@ class WorkbenchFileOperations:
 
     def copy_or_move_paths_batch(self, src_paths: List[str], target_dir: str, action: str) -> tuple:
         """批量拖放；共享「应用到全部」冲突策略。"""
+        self._perf_metrics.count("file_ops.batch.calls", batch_size=len(src_paths or []), action=action)
+        self._perf_metrics.start("file_ops.batch.elapsed")
         w = self._w
         if not src_paths or not target_dir:
+            self._perf_metrics.finish("file_ops.batch.elapsed", batch_size=0, action=action)
             return 0, 0
         apply_choice = {"v": None}
         ok = 0
@@ -280,6 +290,7 @@ class WorkbenchFileOperations:
             planned.append((src_path, resolved, is_dir))
 
         if not planned:
+            self._perf_metrics.finish("file_ops.batch.elapsed", batch_size=0, action=action, success=ok, fail=fail)
             return ok, fail
 
         queue = getattr(w, "file_task_queue", None)
@@ -303,6 +314,7 @@ class WorkbenchFileOperations:
             )
             w._last_queued_file_task_id = task.id
             w.status_bar.set_operation(f"已加入任务队列: {len(operations)} 项")
+            self._perf_metrics.finish("file_ops.batch.elapsed", batch_size=len(operations), action=action, queued=True, fail=fail)
             return len(operations), fail
 
         n = len(planned)
@@ -342,4 +354,5 @@ class WorkbenchFileOperations:
             w.workbench_container.refresh_all_panes()
             w.sidebar_widget.refresh_tree(selected_path=target_dir)
             w.status_bar.set_operation(f"{'复制' if action == 'copy' else '移动'}: {ok} 成功" + (f", {fail} 失败" if fail else ""))
+        self._perf_metrics.finish("file_ops.batch.elapsed", batch_size=n, action=action, success=ok, fail=fail, canceled=progress.wasCanceled())
         return ok, fail

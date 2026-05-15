@@ -21,6 +21,7 @@ from signals.sidebar_signals import SidebarSignals
 from utils.icon_provider import IconProvider
 from utils.resource_visibility import is_hidden_resource_name
 from widgets.tree_context_menu import TreeContextMenu
+from utils.performance_metrics import PerformanceMetrics
 
 
 class DraggableProjectTree(QTreeWidget):
@@ -80,6 +81,7 @@ class SidebarWidget(QWidget):
         self._project_filter_text = ""
         self._group_by_tag = False
         self._font_point_size = 9
+        self._perf_metrics = PerformanceMetrics()
         self._setup_ui()
         self._setup_connections()
 
@@ -337,9 +339,12 @@ class SidebarWidget(QWidget):
         self.signals.context_menu_action.emit(action_type, path)
 
     def _load_children(self, parent_item: QTreeWidgetItem, parent_path: str):
+        self._perf_metrics.start("sidebar.load_children")
+        folder_count = 0
         try:
             entries = sorted(os.listdir(parent_path), key=lambda x: x.lower())
         except Exception:
+            self._perf_metrics.finish("sidebar.load_children", parent=parent_path, folder_count=0)
             return
 
         for entry in entries:
@@ -348,6 +353,7 @@ class SidebarWidget(QWidget):
             entry_path = os.path.join(parent_path, entry)
             if not os.path.isdir(entry_path):
                 continue
+            folder_count += 1
 
             child_item = self._make_folder_item(parent_item, entry_path)
             try:
@@ -363,6 +369,7 @@ class SidebarWidget(QWidget):
                 placeholder_item = QTreeWidgetItem(child_item)
                 placeholder_item.setText(0, "...")
                 placeholder_item.setData(0, Qt.UserRole, "__placeholder__")
+        self._perf_metrics.finish("sidebar.load_children", parent=parent_path, folder_count=folder_count)
 
     def _find_item_by_path_recursive(self, parent_item: QTreeWidgetItem, path: str):
         if parent_item.data(0, Qt.UserRole) == path:
@@ -514,11 +521,14 @@ class SidebarWidget(QWidget):
             self.select_node(selected_path)
 
     def load_tree(self, root_path: str, selected_path: str = "", expanded_paths: set = None):
+        self._perf_metrics.start("sidebar.load_tree")
         self.root_path = root_path
         self.tree_widget.clear()
         if not os.path.exists(root_path):
+            self._perf_metrics.finish("sidebar.load_tree", root_path=root_path, projects=0)
             return
         self._load_project_mode_tree(selected_path=selected_path, expanded_paths=expanded_paths)
+        self._perf_metrics.finish("sidebar.load_tree", root_path=root_path, projects=self.tree_widget.topLevelItemCount())
 
     def select_node(self, path: str):
         item = self.find_item_by_path(path)

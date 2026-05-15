@@ -62,6 +62,7 @@ from utils.native_shell_menu import (
     show_native_menu,
 )
 from utils.special_paths import is_this_pc_path
+from utils.performance_metrics import PerformanceMetrics
 
 
 EXPLORER_VIEW_MODES = (
@@ -1046,6 +1047,7 @@ class FileManagerWidget(QWidget):
         super().__init__(parent)
         self.config_manager = config_manager
         self.metrics = metrics
+        self._perf_metrics = PerformanceMetrics(config_manager=self.config_manager)
         self._clipboard_manager = clipboard_manager
         self._open_with_icon_resolver = open_with_icon_resolver
         # 剪贴板高亮：仅在 clipboard_changed 时刷新，避免 paint 内读剪贴板导致 Windows 上 UI 阻塞
@@ -2006,6 +2008,9 @@ class FileManagerWidget(QWidget):
             self._current_dir = os.path.abspath(folder_path) if folder_path else ""
 
     def load_files(self, files):
+        batch_size = len(files or [])
+        self._perf_metrics.count("file_manager.load_files.count", batch_size=batch_size)
+        self._perf_metrics.start("file_manager.load_files")
         prev_paths = [p for p in self.get_selected_paths() if p]
         self.table_model.refresh(files)
         # modelReset 后 Qt 可能在本事件尾才调整列几何，延迟一帧再恢复宽度/排序/隐藏，避免刷新后列宽被冲掉
@@ -2016,6 +2021,7 @@ class FileManagerWidget(QWidget):
         self._scheduler.schedule(lambda p=paths: self._icon_provider.warmup_for_paths(p, limit=256), key="icon_warmup", name="icon_warmup")
         if prev_paths:
             self._scheduler.schedule(lambda pp=list(prev_paths): self._restore_selection_paths(pp), key="restore_selection", name="restore_selection")
+        self._perf_metrics.finish("file_manager.load_files", batch_size=batch_size)
 
     def _restore_columns_after_model_change(self, apply_sort=True):
         self._restore_column_config(apply_sort=apply_sort)
