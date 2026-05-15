@@ -24,6 +24,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -55,6 +57,18 @@ class NativeMenuItem:
     is_separator: bool = False
     is_default: bool = False
     submenu: List["NativeMenuItem"] = field(default_factory=list)
+
+
+@dataclass
+class NativeMenuCallOutcome:
+    """Interruptible wrapper outcome for native shell context menu invocation."""
+
+    result: Optional[Tuple[str, str]]
+    elapsed_ms: int = 0
+    timed_out: bool = False
+    risk: bool = False
+    stage: str = ""
+    reason: str = ""
 
 
 def show_native_menu(
@@ -99,6 +113,96 @@ def show_native_menu(
     except Exception:  # noqa: BLE001
         _LOG.warning("native shell menu failed", exc_info=True)
         return None
+    finally:
+        _co_uninit_apartment(co_token)
+
+
+def show_native_menu_guarded(
+    *,
+    hwnd_owner: int,
+    x: int,
+    y: int,
+    paths: List[str],
+    is_background: bool,
+    app_items: List[NativeMenuItem],
+    background_folder: Optional[str] = None,
+    extended_verbs: bool = False,
+    allowed_shell_classifications: Optional[set[str]] = None,
+    timeout_ms: int = 900,
+    watchdog_ms: int = 1200,
+    max_shell_objects: int = 100,
+    chunk_size: int = 100,
+) -> NativeMenuCallOutcome:
+    """Guarded native menu call with pre-build split, fast-fail and watchdog timer.
+
+    将 PIDL/上下文对象构建与 UI 交互阶段拆分：先做轻量前置校验，随后在 watchdog 下执行高风险阶段。
+    """
+    started = time.perf_counter()
+
+    if not NATIVE_MENU_AVAILABLE:
+        return NativeMenuCallOutcome(result=None, stage="prepare", reason="native_unavailable")
+    if is_background:
+        if not background_folder or not os.path.isdir(background_folder):
+            return NativeMenuCallOutcome(result=None, stage="prepare", reason="invalid_background")
+        prepared_paths: List[str] = []
+    else:
+        prepared_paths = [p for p in (paths or []) if p and os.path.exists(p)]
+        if not prepared_paths:
+            return NativeMenuCallOutcome(result=None, stage="prepare", reason="no_valid_paths")
+
+    # 多选/跨目录/背景场景统一走独立限制逻辑：严控 shell 对象数量并分块。
+    limited_paths = prepared_paths[: max(1, int(max_shell_objects))]
+    chunks = [limited_paths[i:i + max(1, int(chunk_size))] for i in range(0, len(limited_paths), max(1, int(chunk_size)))] or [[]]
+
+    co_token = _co_init_apartment()
+    try:
+        best_result: Optional[Tuple[str, str]] = None
+        for chunk in chunks:
+            stage = "ui_interaction"
+            worker_result: dict = {"value": None, "done": False}
+
+            def _run_call():
+                try:
+                    worker_result["value"] = show_native_menu(
+                        hwnd_owner=hwnd_owner,
+                        x=x,
+                        y=y,
+                        paths=chunk,
+                        is_background=is_background,
+                        app_items=app_items,
+                        background_folder=background_folder,
+                        extended_verbs=extended_verbs,
+                        allowed_shell_classifications=allowed_shell_classifications,
+                    )
+                finally:
+                    worker_result["done"] = True
+
+            th = threading.Thread(target=_run_call, daemon=True)
+            th.start()
+            th.join(max(0.01, float(timeout_ms) / 1000.0))
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            if th.is_alive():
+                return NativeMenuCallOutcome(
+                    result=None,
+                    elapsed_ms=elapsed_ms,
+                    timed_out=True,
+                    risk=True,
+                    stage=stage,
+                    reason="timeout",
+                )
+            if elapsed_ms >= int(watchdog_ms):
+                return NativeMenuCallOutcome(
+                    result=None,
+                    elapsed_ms=elapsed_ms,
+                    timed_out=False,
+                    risk=True,
+                    stage=stage,
+                    reason="watchdog_risk",
+                )
+            best_result = worker_result["value"]
+            if best_result is not None:
+                break
+        return NativeMenuCallOutcome(result=best_result, elapsed_ms=int((time.perf_counter() - started) * 1000), stage="done")
     finally:
         _co_uninit_apartment(co_token)
 

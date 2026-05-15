@@ -29,6 +29,12 @@ from utils.project_favorite_scope import is_path_under_project_favorites
 from utils.special_paths import is_this_pc_path
 from utils.network_browser import enumerate_network_hosts, enumerate_network_shares
 from services.shell_menu_policy import shell_menu_policy
+from utils.native_shell_menu import (
+    NATIVE_MENU_AVAILABLE,
+    RESULT_APP,
+    RESULT_SHELL,
+    show_native_menu_guarded,
+)
 def normalize_resource_density(density: str) -> str:
     normalized = (density or "standard").strip().lower()
     if normalized == "normal":
@@ -796,10 +802,6 @@ class LocalNavigationTree(QWidget):
         if not bool(self._config_get("enable_native_shell_context_menu", True)):
             return False
         policy = shell_menu_policy(self.config_manager)
-        try:
-            from utils.native_shell_menu import NATIVE_MENU_AVAILABLE, RESULT_APP, RESULT_SHELL, show_native_menu
-        except Exception:
-            return False
         if not NATIVE_MENU_AVAILABLE:
             return False
         if not path or is_this_pc_path(path) or not os.path.exists(path):
@@ -826,7 +828,9 @@ class LocalNavigationTree(QWidget):
                 else 0
             )
             extended = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
-            result = show_native_menu(
+            timeout_ms = int(self._config_get("native_shell_menu_timeout_ms", 900))
+            watchdog_ms = int(self._config_get("native_shell_menu_watchdog_ms", 1200))
+            outcome = show_native_menu_guarded(
                 hwnd_owner=hwnd_owner,
                 x=global_position.x(),
                 y=global_position.y(),
@@ -836,9 +840,19 @@ class LocalNavigationTree(QWidget):
                 background_folder=None,
                 extended_verbs=extended,
                 allowed_shell_classifications=(set(policy.SAFE_CLASSIFICATIONS) if policy.safe_shell_only() else None),
+                timeout_ms=timeout_ms,
+                watchdog_ms=watchdog_ms,
+                max_shell_objects=100,
+                chunk_size=100,
             )
+            result = outcome.result
         except Exception:
             unhealthy, _ = policy.end(started, ok=False, had_exception=True, paths=[path])
+            if unhealthy:
+                self._notify_shell_menu_fallback()
+            return False
+        if outcome.timed_out or outcome.risk:
+            unhealthy, _ = policy.end(started, ok=False, had_exception=False, paths=[path])
             if unhealthy:
                 self._notify_shell_menu_fallback()
             return False

@@ -57,10 +57,12 @@ from services.ui_work_scheduler import UiWorkScheduler
 from services.shortcut_registry import ShortcutRegistry
 from utils.native_shell_menu import (
     NATIVE_MENU_AVAILABLE,
+    NativeMenuCallOutcome,
     RESULT_APP,
     RESULT_DISMISS,
     RESULT_SHELL,
     show_native_menu,
+    show_native_menu_guarded,
 )
 from utils.special_paths import is_this_pc_path
 from utils.performance_metrics import PerformanceMetrics
@@ -2037,7 +2039,12 @@ class FileManagerWidget(QWidget):
 
         extended = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
         try:
-            result = show_native_menu(
+            timeout_ms = int(self._config_get("native_shell_menu_timeout_ms", 900))
+            watchdog_ms = int(self._config_get("native_shell_menu_watchdog_ms", 1200))
+            use_split_branch = is_background or selected_count > 1
+            max_shell_objects = int(self._config_get("native_shell_menu_max_objects", 100))
+            chunk_size = int(self._config_get("native_shell_menu_chunk_size", 100))
+            call_outcome: NativeMenuCallOutcome = show_native_menu_guarded(
                 hwnd_owner=hwnd_owner,
                 x=global_position.x(),
                 y=global_position.y(),
@@ -2047,9 +2054,20 @@ class FileManagerWidget(QWidget):
                 background_folder=background_folder,
                 extended_verbs=extended,
                 allowed_shell_classifications=(set(policy.SAFE_CLASSIFICATIONS) if policy.safe_shell_only() else None),
+                timeout_ms=timeout_ms,
+                watchdog_ms=watchdog_ms,
+                max_shell_objects=max_shell_objects if use_split_branch else max(len(paths_for_native), 1),
+                chunk_size=chunk_size if use_split_branch else max(len(paths_for_native), 1),
             )
+            result = call_outcome.result
         except Exception:
             unhealthy, _ = policy.end(started, ok=False, had_exception=True, paths=paths_for_native)
+            if unhealthy:
+                self._notify_shell_menu_fallback()
+            return False
+
+        if call_outcome.timed_out or call_outcome.risk:
+            unhealthy, _ = policy.end(started, ok=False, had_exception=False, paths=paths_for_native)
             if unhealthy:
                 self._notify_shell_menu_fallback()
             return False
