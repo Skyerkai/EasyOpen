@@ -75,6 +75,7 @@ from commands.rename_with_metadata_command import RenameWithMetadataCommand
 from controllers.workbench_file_operations import WorkbenchFileOperations
 from widgets.shortcuts_reference_dialog import ShortcutsReferenceDialog
 from widgets.about_dialog import AboutDialog
+from widgets.design_tokens import build_core_component_stylesheet
 
 
 class _FileIndexChangeBridge(QObject):
@@ -111,7 +112,12 @@ class MainWindow(QMainWindow):
         self._setup_status_bar()
         self._setup_shortcuts()
         self.load_config()
+        self._apply_design_tokens()
         self._retranslate_ui()
+
+
+    def _apply_design_tokens(self):
+        self.setStyleSheet(build_core_component_stylesheet())
 
     def _setup_window(self):
         app_info = current_app_info()

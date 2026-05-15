@@ -123,8 +123,7 @@ class IconThemeManager(QObject):
         clean = (name or "").replace("\\", "/").lstrip("/")
         if not clean:
             return None
-        if not Path(clean).suffix:
-            clean = f"{clean}.svg"
+        clean = self._normalize_icon_name(clean)
         for theme in self._theme_chain(self._theme):
             candidate = icon_themes_dir() / theme / clean
             if candidate.exists():
@@ -134,6 +133,17 @@ class IconThemeManager(QObject):
             return legacy
         default_candidate = icons_dir(DEFAULT_ICON_THEME) / clean
         return default_candidate if default_candidate.exists() else None
+
+
+    def _normalize_icon_name(self, clean: str) -> str:
+        key = clean.lower()
+        manifest = self._load_manifest(self._theme)
+        aliases = manifest.get("aliases", {}) if isinstance(manifest, dict) else {}
+        if isinstance(aliases, dict) and key in aliases:
+            clean = str(aliases[key] or clean)
+        if not Path(clean).suffix:
+            clean = f"{clean}.svg"
+        return clean
 
     def _theme_chain(self, theme: str) -> List[str]:
         chain: List[str] = []

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtWidgets import QStatusBar, QLabel, QWidget, QHBoxLayout, QProgressBar
+from PySide6.QtWidgets import QStatusBar, QLabel, QWidget, QHBoxLayout, QProgressBar, QPushButton
 from PySide6.QtCore import QObject, Signal, Qt
 
 import sys
@@ -17,6 +17,7 @@ class StatusBarSignals(QObject):
     file_count_changed = Signal(int)
     selection_changed = Signal(str)
     operation_changed = Signal(str)
+    cancel_requested = Signal()
 
 
 class StatusBar(QStatusBar):
@@ -44,6 +45,8 @@ class StatusBar(QStatusBar):
         self._setup_selection_label()
         self._setup_operation_label()
         self._setup_progress_bar()
+        self._setup_cancel_button()
+        self._setup_skeleton_placeholder()
 
     def _setup_path_label(self):
         """设置路径标签"""
@@ -211,6 +214,28 @@ class StatusBar(QStatusBar):
             value: 当前进度
         """
         self._progress_bar.setValue(value)
+
+
+    def _setup_cancel_button(self):
+        self._cancel_button = QPushButton(tr("common.cancel"))
+        self._cancel_button.setVisible(False)
+        self._cancel_button.clicked.connect(self.signals.cancel_requested.emit)
+        self.addPermanentWidget(self._cancel_button)
+
+    def _setup_skeleton_placeholder(self):
+        self._placeholder_label = QLabel("…")
+        self._placeholder_label.setVisible(False)
+        self.addPermanentWidget(self._placeholder_label)
+
+    def set_loading_state(self, loading: bool, text: str = ""):
+        self._placeholder_label.setVisible(bool(loading))
+        self._cancel_button.setVisible(bool(loading))
+        self._operation_label.setText(text or (tr("common.loading") if loading else tr("common.ready")))
+
+    def set_operation_result(self, kind: str, text: str):
+        colors = {"error": "#DC2626", "success": "#16A34A", "disabled": "#94A3B8", "active": "#2563EB"}
+        self._operation_label.setStyleSheet(f"color: {colors.get(kind, '#0F172A')};")
+        self.set_operation(text)
 
     def clear(self):
         """清除状态栏信息"""

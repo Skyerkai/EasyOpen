@@ -2,5 +2,15 @@
   "id": "default",
   "name": "Default",
   "description": "Default OpenLM SVG icon theme.",
-  "inherits": ""
+  "inherits": "",
+  "aliases": {
+    "remove_tag": "tag_remove",
+    "add_tag": "tag_add",
+    "pick_tag": "tag_pick",
+    "project_current": "current_project",
+    "project_main": "project_primary",
+    "open_settings": "settings_center",
+    "graph_open": "graph_map",
+    "layout_default": "layout_single"
+  }
 }
