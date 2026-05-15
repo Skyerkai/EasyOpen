@@ -721,6 +721,11 @@ class WorkbenchPane(QFrame):
                 "column_overrides": {},
                 "tab_bg_color": "",
                 "tab_fg_color": "",
+                "group_id": "",
+                "group_name": "",
+                "group_bg_color": "",
+                "group_fg_color": "",
+                "group_header_pinned": False,
                 "stale": False,
             }
         return self._resource_tabs_meta[widget]
@@ -748,6 +753,11 @@ class WorkbenchPane(QFrame):
             else meta.get("column_overrides", {}),
             "tab_bg_color": meta.get("tab_bg_color", ""),
             "tab_fg_color": meta.get("tab_fg_color", ""),
+            "group_id": meta.get("group_id", ""),
+            "group_name": meta.get("group_name", ""),
+            "group_bg_color": meta.get("group_bg_color", ""),
+            "group_fg_color": meta.get("group_fg_color", ""),
+            "group_header_pinned": bool(meta.get("group_header_pinned")),
         }
         return ResourceTabState.from_parts(meta.get("path", ""), settings)
 
@@ -797,6 +807,11 @@ class WorkbenchPane(QFrame):
             widget.restore_column_state({"preset_id": meta["column_preset_id"], "overrides": meta["column_overrides"]})
         meta["tab_bg_color"] = clean_color(state.tab_bg_color)
         meta["tab_fg_color"] = clean_color(state.tab_fg_color)
+        meta["group_id"] = str(state.group_id or "")
+        meta["group_name"] = str(state.group_name or "")
+        meta["group_bg_color"] = clean_color(state.group_bg_color)
+        meta["group_fg_color"] = clean_color(state.group_fg_color)
+        meta["group_header_pinned"] = bool(state.group_header_pinned)
         meta["stale"] = False
         idx = self.resource_tabs.indexOf(widget)
         if idx >= 0:
@@ -889,6 +904,11 @@ class WorkbenchPane(QFrame):
             "group_state": {"key": "", "order": "asc", "collapsed": []},
             "tab_bg_color": "",
             "tab_fg_color": "",
+            "group_id": "",
+            "group_name": "",
+            "group_bg_color": "",
+            "group_fg_color": "",
+            "group_header_pinned": False,
             "stale": False,
         }
         if select:
@@ -939,13 +959,21 @@ class WorkbenchPane(QFrame):
     def _refresh_tab_colors(self):
         colors = ["#1f6feb", "#9a6700", "#1a7f37", "#8250df", "#bf3989", "#0969da"]
         tab_bar = self.resource_tabs.tabBar()
+        group_color_index = {}
+        next_group_color = 0
         for idx in range(self.resource_tabs.count()):
             widget = self.resource_tabs.widget(idx)
             meta = self._resource_meta(widget) if self._is_resource_widget(widget) else {}
+            group_id = str(meta.get("group_id") or "").strip()
+            if group_id and group_id not in group_color_index:
+                group_color_index[group_id] = colors[next_group_color % len(colors)]
+                next_group_color += 1
+            group_default_fg = clean_color(meta.get("group_fg_color", "")) or group_color_index.get(group_id, colors[idx % len(colors)])
+            group_default_bg = clean_color(meta.get("group_bg_color", ""))
             bg_color = clean_color(meta.get("tab_bg_color", ""))
-            fg_color = clean_color(meta.get("tab_fg_color", "")) or colors[idx % len(colors)]
+            fg_color = clean_color(meta.get("tab_fg_color", "")) or group_default_fg
             if hasattr(tab_bar, "set_tab_colors"):
-                tab_bar.set_tab_colors(idx, bg_color, fg_color)
+                tab_bar.set_tab_colors(idx, bg_color or group_default_bg, fg_color)
             else:
                 tab_bar.setTabTextColor(idx, QColor(fg_color))
 
@@ -1187,6 +1215,47 @@ class WorkbenchPane(QFrame):
         meta["tab_fg_color"] = ""
         self._refresh_tab_colors()
 
+    def _tabs_in_same_group(self, widget):
+        meta = self._resource_meta(widget)
+        group_id = str(meta.get("group_id") or "").strip()
+        if not group_id:
+            return [widget]
+        tabs = []
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if self._is_resource_widget(tw) and str(self._resource_meta(tw).get("group_id") or "").strip() == group_id:
+                tabs.append(tw)
+        return tabs or [widget]
+
+    def _close_group_tabs(self, widget):
+        tabs = [tw for tw in self._tabs_in_same_group(widget) if not self._resource_meta(tw).get("pinned")]
+        for tw in tabs:
+            if self.resource_tabs.count() <= 1:
+                break
+            idx = self.resource_tabs.indexOf(tw)
+            if idx >= 0:
+                self._on_resource_tab_close_requested(idx)
+
+    def _close_other_groups(self, widget):
+        current = set(self._tabs_in_same_group(widget))
+        closable = []
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if self._is_resource_widget(tw) and tw not in current and not self._resource_meta(tw).get("pinned"):
+                closable.append(tw)
+        for tw in closable:
+            if self.resource_tabs.count() <= 1:
+                break
+            idx = self.resource_tabs.indexOf(tw)
+            if idx >= 0:
+                self._on_resource_tab_close_requested(idx)
+
+    def _toggle_group_header_pin(self, widget):
+        tabs = self._tabs_in_same_group(widget)
+        target = not all(bool(self._resource_meta(tw).get("group_header_pinned")) for tw in tabs)
+        for tw in tabs:
+            self._resource_meta(tw)["group_header_pinned"] = target
+
     def _on_resource_tab_bar_context_menu(self, pos: QPoint):
         tab_bar = self.resource_tabs.tabBar()
         idx = tab_bar.tabAt(pos)
@@ -1318,6 +1387,23 @@ class WorkbenchPane(QFrame):
         pin_act.setChecked(bool(meta.get("pinned")))
         pin_act.triggered.connect(lambda checked=False, tw=widget: self._set_resource_tab_pinned(tw, checked))
         menu.addAction(pin_act)
+        group_tabs = self._tabs_in_same_group(widget)
+        group_id = str(meta.get("group_id") or "").strip()
+        group_name = str(meta.get("group_name") or "").strip() or group_id
+        close_group = QAction(f"关闭分组标签 ({group_name or '未分组'})", menu)
+        close_group.setEnabled(len(group_tabs) > 1 and self.resource_tabs.count() > 1)
+        close_group.triggered.connect(lambda *_a, tw=widget: self._close_group_tabs(tw))
+        menu.addAction(close_group)
+        close_other_groups = QAction("关闭其他分组", menu)
+        close_other_groups.setEnabled(self.resource_tabs.count() > len(group_tabs))
+        close_other_groups.triggered.connect(lambda *_a, tw=widget: self._close_other_groups(tw))
+        menu.addAction(close_other_groups)
+        pin_group_header = QAction("固定组头", menu)
+        pin_group_header.setCheckable(True)
+        pin_group_header.setEnabled(bool(group_id))
+        pin_group_header.setChecked(bool(meta.get("group_header_pinned")))
+        pin_group_header.triggered.connect(lambda *_a, tw=widget: self._toggle_group_header_pin(tw))
+        menu.addAction(pin_group_header)
 
         color_menu = menu.addMenu(tr("workbench.tab_color_menu"))
         bg_color = QAction(tr("workbench.tab_set_bg_color"), color_menu)

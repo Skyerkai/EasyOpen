@@ -82,6 +82,11 @@ class ResourceTabState:
     column_overrides: dict = field(default_factory=dict)
     tab_bg_color: str = ""
     tab_fg_color: str = ""
+    group_id: str = ""
+    group_name: str = ""
+    group_bg_color: str = ""
+    group_fg_color: str = ""
+    group_header_pinned: bool = False
 
     @classmethod
     def from_parts(cls, path: str, settings: dict | None) -> "ResourceTabState":
@@ -101,6 +106,11 @@ class ResourceTabState:
             column_overrides=dict(settings.get("column_overrides") or {}),
             tab_bg_color=colors.background,
             tab_fg_color=colors.foreground,
+            group_id=str(settings.get("group_id") or ""),
+            group_name=str(settings.get("group_name") or ""),
+            group_bg_color=clean_color(settings.get("group_bg_color")),
+            group_fg_color=clean_color(settings.get("group_fg_color")),
+            group_header_pinned=bool(settings.get("group_header_pinned")),
         )
 
     @classmethod
@@ -122,6 +132,11 @@ class ResourceTabState:
             "column_overrides": dict(self.column_overrides or {}),
             "tab_bg_color": clean_color(self.tab_bg_color),
             "tab_fg_color": clean_color(self.tab_fg_color),
+            "group_id": str(self.group_id or ""),
+            "group_name": str(self.group_name or ""),
+            "group_bg_color": clean_color(self.group_bg_color),
+            "group_fg_color": clean_color(self.group_fg_color),
+            "group_header_pinned": bool(self.group_header_pinned),
         }
 
     def to_dict(self) -> dict:
