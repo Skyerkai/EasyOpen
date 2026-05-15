@@ -489,6 +489,14 @@ class WorkbenchPane(QFrame):
         self.resource_tabs.tabCloseRequested.connect(self._on_resource_tab_close_requested)
         self.resource_tabs.currentChanged.connect(lambda _idx: self._on_resource_tab_changed())
         res_tab_bar = self.resource_tabs.tabBar()
+        density = "standard"
+        try:
+            if self.config_manager is not None:
+                density = self.config_manager.get("resource_density", "standard") or "standard"
+        except Exception:
+            density = "standard"
+        if hasattr(res_tab_bar, "set_density"):
+            res_tab_bar.set_density(density)
         if hasattr(res_tab_bar, "set_tab_drag_exporter"):
             res_tab_bar.set_tab_drag_exporter(self._resource_tab_drag_payload)
         if hasattr(res_tab_bar, "tabPayloadDropped"):

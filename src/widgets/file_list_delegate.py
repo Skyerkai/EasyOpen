@@ -65,6 +65,7 @@ class FileListDelegate(QStyledItemDelegate):
         self._editor_host = editor_host
         self._clipboard_action_for_path = clipboard_action_for_path
         self._icon_size = QSize(24, 24)
+        self._density = "standard"
         self._view_mode = "detail"
         self._text_margin = 8
         self._icon_spacing = 8
@@ -79,6 +80,19 @@ class FileListDelegate(QStyledItemDelegate):
         self._shell_thumb_cache: dict = {}
         self._shell_thumb_failed: set = set()
 
+    def set_density(self, density: str):
+        normalized = (density or "standard").strip().lower()
+        if normalized not in {"compact", "standard", "comfortable"}:
+            normalized = "standard"
+        self._density = normalized
+        margins = {
+            "compact": (6, 6),
+            "standard": (8, 8),
+            "comfortable": (10, 10),
+        }
+        self._text_margin, self._icon_spacing = margins[self._density]
+        self.set_view_mode(self._view_mode)
+
     def set_view_mode(self, mode: str):
         self._view_mode = (mode or "detail").strip() or "detail"
         icon_sizes = {
@@ -92,7 +106,10 @@ class FileListDelegate(QStyledItemDelegate):
             "content": QSize(32, 32),
             "card": QSize(96, 96),
         }
-        self._icon_size = icon_sizes.get(self._view_mode, QSize(16, 16))
+        multipliers = {"compact": 0.9, "standard": 1.0, "comfortable": 1.15}
+        base = icon_sizes.get(self._view_mode, QSize(16, 16))
+        scale = multipliers.get(self._density, 1.0)
+        self._icon_size = QSize(max(14, int(base.width() * scale)), max(14, int(base.height() * scale)))
 
     def set_rename_commit_fn(self, fn: Optional[Callable[[str, str], None]]):
         self._rename_commit_fn = fn

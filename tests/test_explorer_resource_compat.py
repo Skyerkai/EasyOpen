@@ -613,6 +613,30 @@ class ExplorerResourceCompatTest(unittest.TestCase):
         finally:
             bar.close()
 
+    def test_density_profiles_affect_row_height_tab_height_and_columns(self):
+        expected_tab_heights = {"compact": 24, "standard": 28, "comfortable": 32}
+        for density in ("compact", "standard", "comfortable"):
+            widget = FileManagerWidget(config_manager=FakeConfig({"resource_density": density}))
+            bar = WrappingTabBar(tab_width=128)
+            try:
+                widget.set_view_mode("detail")
+                row_height = widget.table_view.verticalHeader().defaultSectionSize()
+                min_expected = {"compact": 34, "standard": 34, "comfortable": 36}[density]
+                self.assertGreaterEqual(row_height, min_expected)
+
+                widget.set_view_mode("large_icons")
+                visible_icons = [
+                    col for col in range(widget.table_model.columnCount())
+                    if not widget.table_view.isColumnHidden(col)
+                ]
+                self.assertEqual(visible_icons, [0])
+
+                bar.set_density(density)
+                self.assertEqual(bar.tabSizeHint(0).height(), expected_tab_heights[density])
+            finally:
+                widget.close()
+                bar.close()
+
     def test_column_visibility_matches_explorer_view_modes(self):
         widget = FileManagerWidget(config_manager=FakeConfig())
         try:

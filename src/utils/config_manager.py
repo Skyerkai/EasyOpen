@@ -16,6 +16,7 @@ DEFAULT_CONFIG = {
     "file_icon_mode": "theme",
     "view_mode": "detail",
     "this_pc_view_mode": "tiles",
+    "resource_density": "standard",
     "resource_detail_row_density": "normal",
     "file_icon_source": "open_with_first",
     "shortcut_overrides": {},

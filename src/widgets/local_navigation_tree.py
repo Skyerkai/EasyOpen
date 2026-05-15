@@ -28,6 +28,11 @@ from widgets.tree_context_menu import TreeContextMenu
 from utils.project_favorite_scope import is_path_under_project_favorites
 from utils.special_paths import is_this_pc_path
 from utils.network_browser import enumerate_network_hosts, enumerate_network_shares
+def normalize_resource_density(density: str) -> str:
+    normalized = (density or "standard").strip().lower()
+    if normalized == "normal":
+        normalized = "standard"
+    return normalized if normalized in {"compact", "standard", "comfortable"} else "standard"
 
 
 class NavigationLoadWorker(QObject):
@@ -159,10 +164,14 @@ class LocalNavigationTree(QWidget):
         self._apply_navigation_font_widgets()
 
     def _apply_navigation_font_widgets(self):
+        density = normalize_resource_density(self._config_get("resource_density", "standard"))
+        density_font_delta = {"compact": -1, "standard": 0, "comfortable": 1}[density]
         font = self.tree_widget.font()
-        font.setPointSize(self._font_point_size)
+        font.setPointSize(max(8, self._font_point_size + density_font_delta))
         self.tree_widget.setFont(font)
         self.filter_edit.setFont(font)
+        row_padding = {"compact": 1, "standard": 3, "comfortable": 5}[density]
+        self.tree_widget.setStyleSheet(f"QTreeView::item {{ padding-top: {row_padding}px; padding-bottom: {row_padding}px; }}")
 
     def _apply_zoom(self, delta: int):
         self._font_point_size = max(8, min(18, self._font_point_size + delta))
