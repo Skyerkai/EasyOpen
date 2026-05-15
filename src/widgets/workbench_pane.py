@@ -957,25 +957,7 @@ class WorkbenchPane(QFrame):
         self._refresh_tab_colors()
 
     def _refresh_tab_colors(self):
-        colors = ["#1f6feb", "#9a6700", "#1a7f37", "#8250df", "#bf3989", "#0969da"]
-        tab_bar = self.resource_tabs.tabBar()
-        group_color_index = {}
-        next_group_color = 0
-        for idx in range(self.resource_tabs.count()):
-            widget = self.resource_tabs.widget(idx)
-            meta = self._resource_meta(widget) if self._is_resource_widget(widget) else {}
-            group_id = str(meta.get("group_id") or "").strip()
-            if group_id and group_id not in group_color_index:
-                group_color_index[group_id] = colors[next_group_color % len(colors)]
-                next_group_color += 1
-            group_default_fg = clean_color(meta.get("group_fg_color", "")) or group_color_index.get(group_id, colors[idx % len(colors)])
-            group_default_bg = clean_color(meta.get("group_bg_color", ""))
-            bg_color = clean_color(meta.get("tab_bg_color", ""))
-            fg_color = clean_color(meta.get("tab_fg_color", "")) or group_default_fg
-            if hasattr(tab_bar, "set_tab_colors"):
-                tab_bar.set_tab_colors(idx, bg_color or group_default_bg, fg_color)
-            else:
-                tab_bar.setTabTextColor(idx, QColor(fg_color))
+        self._refresh_tab_visuals()
 
     def _reflow_resource_tabs_by_group(self, focus_widget=None):
         """将同组标签整理到相邻位置，接近浏览器分组的连续排布体验。"""
@@ -1088,10 +1070,46 @@ class WorkbenchPane(QFrame):
             return ""
         meta = self._resource_meta(widget)
         p = meta.get("path") or ""
-        title = tab_title_for_path(p) if p else "资源"
+        return tab_title_for_path(p) if p else "资源"
+
+
+    def _tab_tooltip_for_widget(self, widget) -> str:
+        meta = self._resource_meta(widget)
+        path = str(meta.get("path") or "").strip()
         group_name = str(meta.get("group_name") or "").strip()
-        grouped_title = f"[{group_name}] {title}" if group_name else title
-        return f"📍 {grouped_title}" if meta.get("pinned") else grouped_title
+        title = self._tab_title_for_widget(widget)
+        lines = [title]
+        if group_name:
+            lines.append(f"分组: {group_name}")
+        if path:
+            lines.append(path)
+        return "\n".join(lines)
+
+    def _refresh_tab_visuals(self):
+        tab_bar = self.resource_tabs.tabBar()
+        palette = ["#3b82f6", "#a855f7", "#10b981", "#f59e0b", "#ec4899", "#14b8a6"]
+        group_color_index = {}
+        next_group_color = 0
+        for idx in range(self.resource_tabs.count()):
+            widget = self.resource_tabs.widget(idx)
+            if not self._is_resource_widget(widget):
+                continue
+            meta = self._resource_meta(widget)
+            group_id = str(meta.get("group_id") or "").strip()
+            if group_id and group_id not in group_color_index:
+                group_color_index[group_id] = palette[next_group_color % len(palette)]
+                next_group_color += 1
+            group_color = clean_color(meta.get("group_fg_color", "")) or group_color_index.get(group_id, "")
+            bg_color = clean_color(meta.get("tab_bg_color", "")) or clean_color(meta.get("group_bg_color", ""))
+            fg_color = clean_color(meta.get("tab_fg_color", "")) or group_color
+            if hasattr(tab_bar, "set_tab_colors"):
+                tab_bar.set_tab_colors(idx, bg_color, fg_color, border=group_color, left_marker=group_color)
+            self.resource_tabs.setTabToolTip(idx, self._tab_tooltip_for_widget(widget))
+            pin_widget = None
+            if bool(meta.get("pinned")):
+                pin_widget = QLabel("📍", tab_bar)
+                pin_widget.setToolTip("已固定")
+            self.resource_tabs.tabBar().setTabButton(idx, QTabBar.ButtonPosition.LeftSide, pin_widget)
 
     def _set_resource_tab_pinned(self, widget, pinned: bool):
         if not self._is_resource_widget(widget):

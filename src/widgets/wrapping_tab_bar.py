@@ -37,6 +37,8 @@ class WrappingTabBar(QTabBar):
         self._rects: dict[int, QRect] = {}
         self._tab_bg_colors: dict[int, QColor] = {}
         self._tab_fg_colors: dict[int, QColor] = {}
+        self._tab_border_colors: dict[int, QColor] = {}
+        self._tab_left_marker_colors: dict[int, QColor] = {}
 
         self._press_pos: QPoint | None = None
         self._press_idx: int = -1
@@ -82,19 +84,29 @@ class WrappingTabBar(QTabBar):
     def set_tab_drag_exporter(self, callback) -> None:
         self._tab_drag_exporter = callback
 
-    def set_tab_colors(self, index: int, background: str = "", foreground: str = "") -> None:
+    def set_tab_colors(self, index: int, background: str = "", foreground: str = "", border: str = "", left_marker: str = "") -> None:
         bg = QColor(background) if background else QColor()
         fg = QColor(foreground) if foreground else QColor()
         if bg.isValid():
             self._tab_bg_colors[index] = bg
         else:
             self._tab_bg_colors.pop(index, None)
+        border_color = QColor(border) if border else QColor()
+        marker_color = QColor(left_marker) if left_marker else QColor()
         if fg.isValid():
             self._tab_fg_colors[index] = fg
             self.setTabTextColor(index, fg)
         else:
             self._tab_fg_colors.pop(index, None)
             self.setTabTextColor(index, QColor())
+        if border_color.isValid():
+            self._tab_border_colors[index] = border_color
+        else:
+            self._tab_border_colors.pop(index, None)
+        if marker_color.isValid():
+            self._tab_left_marker_colors[index] = marker_color
+        else:
+            self._tab_left_marker_colors.pop(index, None)
         self.update()
 
     def tabSizeHint(self, index: int) -> QSize:
@@ -227,6 +239,9 @@ class WrappingTabBar(QTabBar):
         if rect is None or rect.isEmpty():
             return QRect()
         left_pad = 8
+        left_btn = self.tabButton(idx, QTabBar.ButtonPosition.LeftSide)
+        if left_btn is not None and left_btn.isVisible():
+            left_pad += max(left_btn.width(), left_btn.sizeHint().width()) + 6
         right_reserved = self._close_btn_size + self._close_btn_pad * 2 + 4
         title = rect.adjusted(left_pad, 0, -right_reserved, 0)
         if title.width() <= 0:
@@ -375,6 +390,7 @@ class WrappingTabBar(QTabBar):
 
                 self.style().drawControl(QStyle.ControlElement.CE_TabBarTabShape, opt, p, self)
                 self._paint_custom_tab_background(p, idx, rect, opt)
+                self._paint_group_marker(p, idx, rect)
                 self._paint_tab_title(p, idx, opt)
 
             # 自绘关闭按钮，放在所有 tab shape/title 之后
@@ -398,6 +414,25 @@ class WrappingTabBar(QTabBar):
         finally:
             p.restore()
 
+
+    def _paint_group_marker(self, p: QPainter, idx: int, rect: QRect) -> None:
+        marker = self._tab_left_marker_colors.get(idx)
+        border = self._tab_border_colors.get(idx)
+        p.save()
+        try:
+            if border is not None and border.isValid():
+                pen = QPen(border)
+                pen.setWidth(1)
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+            if marker is not None and marker.isValid():
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(marker)
+                marker_rect = QRect(rect.left() + 2, rect.top() + 4, 4, max(8, rect.height() - 8))
+                p.drawRoundedRect(marker_rect, 2, 2)
+        finally:
+            p.restore()
     def _paint_tab_title(self, p: QPainter, idx: int, opt: QStyleOptionTab) -> None:
         """在 ``_title_rect(idx)`` 中自绘标题，并 setClipRect 强制裁剪。"""
         title_rect = self._title_rect(idx)
