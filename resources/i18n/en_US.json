@@ -326,5 +326,9 @@
   "update.current": "You are running the latest version.",
   "update.available": "New version available: {version}",
   "diagnostics.exported": "Diagnostics exported: {path}",
-  "diagnostics.failed": "Failed to export diagnostics: {error}"
+  "diagnostics.failed": "Failed to export diagnostics: {error}",
+  "menu.tools": "Tools",
+  "menu.tools.workspace_and_settings": "Set Workspace Path / Settings Center",
+  "process.items.one": "{count} item",
+  "process.items.other": "{count} items"
 }

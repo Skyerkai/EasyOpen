@@ -326,5 +326,9 @@
   "update.current": "当前已是最新版本。",
   "update.available": "发现新版本：{version}",
   "diagnostics.exported": "诊断包已导出: {path}",
-  "diagnostics.failed": "导出诊断包失败: {error}"
+  "diagnostics.failed": "导出诊断包失败: {error}",
+  "menu.tools": "工具",
+  "menu.tools.workspace_and_settings": "设置工作区路径 / 设置中心",
+  "process.items.one": "{count} 项",
+  "process.items.other": "{count} 项"
 }

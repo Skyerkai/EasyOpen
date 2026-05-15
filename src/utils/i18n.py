@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -49,19 +50,36 @@ class I18nManager(QObject):
 
     def tr(self, key: str, **params: Any) -> str:
         text = self._lookup(key)
+        if "count" in params:
+            plural_key = self._plural_key_for_value(key, params.get("count"))
+            plural_text = self._lookup_exact(plural_key)
+            if plural_text is not None:
+                text = plural_text
         if params:
+            normalized = {k: self._format_param(v) for k, v in params.items()}
             try:
-                return text.format(**params)
+                return text.format(**normalized)
             except Exception:
                 return text
         return text
 
     def _lookup(self, key: str) -> str:
+        exact = self._lookup_exact(key)
+        if exact is not None:
+            return exact
+        if "." in key:
+            fallback_key = key.split(".")[-1]
+            exact = self._lookup_exact(fallback_key)
+            if exact is not None:
+                return exact
+        return key
+
+    def _lookup_exact(self, key: str) -> str | None:
         catalog = self._load_catalog(self._language)
         if key in catalog:
             return catalog[key]
         fallback = self._load_catalog(FALLBACK_LANGUAGE)
-        return fallback.get(key, key)
+        return fallback.get(key)
 
     def _load_catalog(self, language: str) -> Dict[str, str]:
         language = language or FALLBACK_LANGUAGE
@@ -81,6 +99,28 @@ class I18nManager(QObject):
 
     def _config_get(self, key: str, default: Any = None) -> Any:
         return self.config_manager.get(key, default) if self.config_manager is not None else default
+
+    def _plural_key_for_value(self, key: str, count: Any) -> str:
+        try:
+            number = abs(int(count))
+        except (TypeError, ValueError):
+            return f"{key}.other"
+        return f"{key}.one" if number == 1 else f"{key}.other"
+
+    def _format_param(self, value: Any) -> Any:
+        if isinstance(value, (datetime, date)):
+            return self.format_datetime(value)
+        return value
+
+    def format_datetime(self, value: datetime | date, fmt: str = "medium") -> str:
+        if isinstance(value, date) and not isinstance(value, datetime):
+            value = datetime(value.year, value.month, value.day)
+        patterns = {
+            "zh_CN": {"short": "%Y/%m/%d", "medium": "%Y-%m-%d %H:%M", "long": "%Y年%m月%d日 %H:%M:%S"},
+            "en_US": {"short": "%m/%d/%Y", "medium": "%Y-%m-%d %H:%M", "long": "%B %d, %Y %H:%M:%S"},
+        }
+        pattern = patterns.get(self._language, patterns["en_US"]).get(fmt, patterns["en_US"]["medium"])
+        return value.strftime(pattern)
 
 
 _manager: I18nManager | None = None
