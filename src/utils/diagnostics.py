@@ -3,14 +3,15 @@ from __future__ import annotations
 import json
 import os
 import platform
+import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
+from config.log_config import LogConfig
 from utils.app_info import current_app_info
 from utils.runtime_paths import logs_dir, user_data_dir
-
 
 PATH_LIST_KEYS = {
     "quick_access_paths",
@@ -20,8 +21,8 @@ PATH_LIST_KEYS = {
 }
 
 
-def _summarize_config(config: Dict[str, Any]) -> Dict[str, Any]:
-    summary: Dict[str, Any] = {}
+def _summarize_config(config: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
     for key, value in config.items():
         if key in PATH_LIST_KEYS and isinstance(value, list):
             summary[key] = {"count": len(value)}
@@ -32,6 +33,15 @@ def _summarize_config(config: Dict[str, Any]) -> Dict[str, Any]:
         else:
             summary[key] = value
     return summary
+
+
+def _diagnostic_meta() -> dict[str, Any]:
+    log_cfg = LogConfig()
+    return {
+        "trace_id": uuid.uuid4().hex,
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "log_file": str(log_cfg.log_file()),
+    }
 
 
 def export_diagnostics(config_manager=None, destination_dir: str = "") -> Path:
@@ -49,6 +59,7 @@ def export_diagnostics(config_manager=None, destination_dir: str = "") -> Path:
         "machine": platform.machine(),
         "executable_frozen": bool(getattr(__import__("sys"), "frozen", False)),
         "cwd_exists": os.path.isdir(os.getcwd()),
+        "diagnostic": _diagnostic_meta(),
     }
 
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -60,5 +71,5 @@ def export_diagnostics(config_manager=None, destination_dir: str = "") -> Path:
                 try:
                     zf.write(path, f"logs/{path.name}")
                 except Exception:
-                    pass
+                    continue
     return target
