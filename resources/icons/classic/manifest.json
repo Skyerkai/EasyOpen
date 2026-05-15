@@ -1,0 +1,6 @@
+{
+  "id": "classic",
+  "name": "Classic",
+  "description": "Compatibility theme that inherits the default OpenLM icon set.",
+  "inherits": "default"
+}

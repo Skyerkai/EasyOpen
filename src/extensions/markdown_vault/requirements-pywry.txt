@@ -1,0 +1,5 @@
+# Markdown vault subprocess (Python 3.10+ recommended; PyWry officially supports 3.10–3.14).
+pywry>=2.0.0
+markdown>=3.4
+pygments>=2.15
+pymdown-extensions>=10.0
