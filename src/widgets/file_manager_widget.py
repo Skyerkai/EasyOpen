@@ -1104,6 +1104,14 @@ class FileManagerWidget(QWidget):
     def shortcut_text(self, action_id: str) -> str:
         return ShortcutRegistry(self.config_manager).shortcut_text(action_id)
 
+    def _config_get(self, key: str, default=None):
+        if self.config_manager is None:
+            return default
+        try:
+            return self.config_manager.get(key, default)
+        except Exception:
+            return default
+
     def _refresh_clipboard_highlight_cache(self):
         self._clipboard_highlight = {}
         if not self._clipboard_manager:
@@ -1911,7 +1919,13 @@ class FileManagerWidget(QWidget):
     def _on_context_menu(self, position: QPoint):
         if self.metrics is not None:
             self.metrics.record("resource_context_menu_requested", view_mode=self.current_view_mode)
-        view = self.sender() if self.sender() in self._resource_views() else self._active_resource_view()
+        try:
+            sender = self.sender()
+            view = sender if sender in self._resource_views() else self._active_resource_view()
+        except RuntimeError:
+            view = self._active_resource_view()
+        if view is None:
+            return
         index = view.indexAt(position)
         is_background = False
         if index.isValid():
@@ -1979,6 +1993,10 @@ class FileManagerWidget(QWidget):
         返回 True 表示已使用原生菜单（无论用户最终是否选择了命令），调用方应跳过 Qt 回退。
         返回 False 表示原生菜单不可用，调用方应继续使用现有 Qt 菜单。
         """
+        # 紧急保护：原生 Shell 右键菜单在部分机器/扩展组合上会卡住 UI。
+        # 默认关闭，需显式开启配置 ``enable_native_shell_context_menu`` 才尝试调用。
+        if not bool(self._config_get("enable_native_shell_context_menu", False)):
+            return False
         if not NATIVE_MENU_AVAILABLE:
             return False
         if is_this_pc_path(path):
