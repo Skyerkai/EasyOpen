@@ -1,3 +1,9 @@
+"""DEPRECATED: 历史 MVC 控制器兼容层。
+
+该模块未接入当前主流程，仅用于兼容旧引用；禁止新增功能接入。
+计划删除窗口：v0.3.7（自当前版本起两个版本后）。
+"""
+
 from PySide6.QtCore import QObject
 import sys
 from pathlib import Path
