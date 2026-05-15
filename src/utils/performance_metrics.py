@@ -1,5 +1,6 @@
 import json
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from utils.runtime_paths import logs_dir
@@ -41,3 +42,14 @@ class PerformanceMetrics:
                 f.write(json.dumps(payload, ensure_ascii=False) + "\n")
         except Exception:
             pass
+
+    @contextmanager
+    def measure(self, name: str, **fields):
+        self.start(name)
+        try:
+            yield
+        finally:
+            self.finish(name, **fields)
+
+    def count(self, name: str, value: int = 1, **fields):
+        self.record(name, count=int(value), **fields)

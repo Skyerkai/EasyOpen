@@ -4,11 +4,41 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QLabel
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtGui import QImage, QPixmap
 import sys
+import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from signals.preview_signals import PreviewSignals
+from utils.performance_metrics import PerformanceMetrics
+
+
+class _PreviewWorkerSignals(QObject):
+    loaded = Signal(int, str, object)
+
+
+class _PreviewWorker(QRunnable):
+    def __init__(self, generation: int, path: str, signals: _PreviewWorkerSignals):
+        super().__init__()
+        self.setAutoDelete(True)
+        self._generation = int(generation)
+        self._path = path
+        self._signals = signals
+
+    def run(self):
+        suffix = Path(self._path).suffix.lower()
+        if suffix in {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}:
+            image = QImage(self._path)
+            if not image.isNull():
+                self._signals.loaded.emit(self._generation, "image", image)
+                return
+        try:
+            with open(self._path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read(200_000)
+            self._signals.loaded.emit(self._generation, "text", content)
+        except Exception as e:
+            self._signals.loaded.emit(self._generation, "error", str(e))
 
 
 class PreviewWidget(QWidget):
@@ -23,6 +53,12 @@ class PreviewWidget(QWidget):
         """
         super().__init__(parent)
         self.signals = PreviewSignals()
+        self._metrics = PerformanceMetrics()
+        self._pool = QThreadPool.globalInstance()
+        self._worker_signals = _PreviewWorkerSignals()
+        self._worker_signals.loaded.connect(self._on_async_loaded)
+        self._preview_generation = 0
+        self._preview_started_at = 0.0
         self._setup_ui()
         self._setup_connections()
 
@@ -49,6 +85,32 @@ class PreviewWidget(QWidget):
     def _setup_connections(self):
         """建立信号槽连接"""
         pass
+
+    def request_preview(self, path: str):
+        self.cancel_pending_preview()
+        if not path:
+            self.clear_preview()
+            return
+        self._preview_generation += 1
+        self._preview_started_at = time.perf_counter()
+        self._metrics.count("preview.request")
+        self._pool.start(_PreviewWorker(self._preview_generation, path, self._worker_signals))
+
+    def cancel_pending_preview(self):
+        self._preview_generation += 1
+        self._metrics.count("preview.cancel")
+
+    def _on_async_loaded(self, generation: int, kind: str, payload):
+        if generation != self._preview_generation:
+            return
+        elapsed_ms = (time.perf_counter() - self._preview_started_at) * 1000 if self._preview_started_at else 0
+        self._metrics.record("preview.prepare", elapsed_ms=elapsed_ms, kind=kind)
+        if kind == "image":
+            self.preview_image(QPixmap.fromImage(payload))
+        elif kind == "text":
+            self.preview_text(payload)
+        else:
+            self.preview_text(f"预览失败：{payload}")
 
     def preview_text(self, content: str):
         """
