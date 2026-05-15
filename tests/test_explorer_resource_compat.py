@@ -479,6 +479,43 @@ class ExplorerResourceCompatTest(unittest.TestCase):
                 pane.stop_background_loads()
                 pane.close()
 
+    def test_resource_tab_group_metadata_exports_and_restores(self):
+        pane = WorkbenchPane("1", config_manager=FakeConfig())
+        with tempfile.TemporaryDirectory(prefix="openlm_group_state_") as tmp:
+            try:
+                widget = pane.get_current_resource_widget()
+                meta = pane._resource_meta(widget)
+                meta["path"] = tmp
+                meta["group_id"] = "grp-alpha"
+                meta["group_name"] = "Alpha"
+                meta["group_bg_color"] = "#abcdef"
+                meta["group_fg_color"] = "#112233"
+                meta["group_header_pinned"] = True
+                state = pane.export_state()
+                settings = state["resource_tab_settings"][0]
+                self.assertEqual(settings["group_id"], "grp-alpha")
+                self.assertEqual(settings["group_name"], "Alpha")
+                self.assertEqual(settings["group_bg_color"], "#abcdef")
+                self.assertEqual(settings["group_fg_color"], "#112233")
+                self.assertTrue(settings["group_header_pinned"])
+
+                restored = WorkbenchPane("2", config_manager=FakeConfig())
+                try:
+                    restored.restore_state(state)
+                    restored_widget = restored.get_current_resource_widget()
+                    restored_meta = restored._resource_meta(restored_widget)
+                    self.assertEqual(restored_meta["group_id"], "grp-alpha")
+                    self.assertEqual(restored_meta["group_name"], "Alpha")
+                    self.assertEqual(restored_meta["group_bg_color"], "#abcdef")
+                    self.assertEqual(restored_meta["group_fg_color"], "#112233")
+                    self.assertTrue(restored_meta["group_header_pinned"])
+                finally:
+                    restored.stop_background_loads()
+                    restored.close()
+            finally:
+                pane.stop_background_loads()
+                pane.close()
+
     def test_resource_tab_drag_payload_copies_state_between_panes(self):
         source = WorkbenchPane("1", config_manager=FakeConfig())
         target = WorkbenchPane("2", config_manager=FakeConfig())
@@ -488,6 +525,8 @@ class ExplorerResourceCompatTest(unittest.TestCase):
                 source._resource_meta(widget)["path"] = tmp
                 source._resource_meta(widget)["view_mode"] = "large_icons"
                 source._resource_meta(widget)["tab_fg_color"] = "#123456"
+                source._resource_meta(widget)["group_id"] = "grp-1"
+                source._resource_meta(widget)["group_name"] = "Group 1"
                 widget.set_current_dir(tmp)
                 widget.set_view_mode("large_icons")
                 widget.set_folder_filter_text("alpha")
@@ -499,11 +538,35 @@ class ExplorerResourceCompatTest(unittest.TestCase):
                 self.assertEqual(copied.current_view_mode, "large_icons")
                 self.assertEqual(copied.get_folder_filter_line_text(), "alpha")
                 self.assertEqual(copied_meta["tab_fg_color"], "#123456")
+                self.assertEqual(copied_meta["group_id"], "grp-1")
+                self.assertEqual(copied_meta["group_name"], "Group 1")
             finally:
                 source.stop_background_loads()
                 target.stop_background_loads()
                 source.close()
                 target.close()
+
+    def test_group_batch_close_and_close_other_groups(self):
+        pane = WorkbenchPane("1", config_manager=FakeConfig())
+        with tempfile.TemporaryDirectory(prefix="openlm_group_close_") as d1, tempfile.TemporaryDirectory(prefix="openlm_group_close_") as d2:
+            try:
+                w1 = pane.get_current_resource_widget()
+                pane._resource_meta(w1)["path"] = d1
+                pane._resource_meta(w1)["group_id"] = "g1"
+                w2 = pane._open_resource_tab(d2, select=False)
+                pane._resource_meta(w2)["group_id"] = "g1"
+                w3 = pane._open_resource_tab(d1, select=False)
+                pane._resource_meta(w3)["group_id"] = "g2"
+                pane._close_group_tabs(w1)
+                remaining_group_ids = [pane._resource_meta(pane.resource_tabs.widget(i)).get("group_id") for i in range(pane.resource_tabs.count())]
+                self.assertIn("g2", remaining_group_ids)
+                self.assertLessEqual(remaining_group_ids.count("g1"), 1)
+                pane._close_other_groups(w3)
+                remaining_group_ids = [pane._resource_meta(pane.resource_tabs.widget(i)).get("group_id") for i in range(pane.resource_tabs.count())]
+                self.assertTrue(all(gid == "g2" for gid in remaining_group_ids))
+            finally:
+                pane.stop_background_loads()
+                pane.close()
 
     def test_drop_action_policy_matches_explorer_rules_and_views_share_it(self):
         cfg = FakeConfig()
