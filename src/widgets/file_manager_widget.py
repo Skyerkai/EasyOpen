@@ -64,6 +64,7 @@ from utils.native_shell_menu import (
 )
 from utils.special_paths import is_this_pc_path
 from utils.performance_metrics import PerformanceMetrics
+from services.shell_menu_policy import shell_menu_policy
 
 
 EXPLORER_VIEW_MODES = (
@@ -1997,6 +1998,7 @@ class FileManagerWidget(QWidget):
         # 如需回退，可在配置中显式设置 enable_native_shell_context_menu = False。
         if not bool(self._config_get("enable_native_shell_context_menu", True)):
             return False
+        policy = shell_menu_policy(self.config_manager)
         if not NATIVE_MENU_AVAILABLE:
             return False
         if is_this_pc_path(path):
@@ -2017,6 +2019,10 @@ class FileManagerWidget(QWidget):
             # 跨父目录多选由原生菜单内部走 SHCreateShellItemArrayFromIDLists；这里不再前置剔除。
             background_folder = None
 
+        allow_native, _reason = policy.should_try_native(paths_for_native if not is_background else ([background_folder] if background_folder else []), selected_count=max(1, selected_count))
+        if not allow_native:
+            return False
+        started = policy.begin()
         try:
             multi = (selected_count > 1) and not is_background
             app_items = self.context_menu.build_native_app_items(
@@ -2040,14 +2046,24 @@ class FileManagerWidget(QWidget):
                 app_items=app_items,
                 background_folder=background_folder,
                 extended_verbs=extended,
+                allowed_shell_classifications=(set(policy.SAFE_CLASSIFICATIONS) if policy.safe_shell_only() else None),
             )
         except Exception:
+            unhealthy, _ = policy.end(started, ok=False, had_exception=True, paths=paths_for_native)
+            if unhealthy:
+                self._notify_shell_menu_fallback()
             return False
 
         if result is None:
             # 原生菜单初始化失败（COM/Win32 错误）：回退到 Qt 菜单
+            unhealthy, _ = policy.end(started, ok=False, had_exception=False, paths=paths_for_native)
+            if unhealthy:
+                self._notify_shell_menu_fallback()
             return False
 
+        unhealthy, _ = policy.end(started, ok=True, had_exception=False, paths=paths_for_native)
+        if unhealthy:
+            self._notify_shell_menu_fallback()
         kind, payload = result
         if kind == RESULT_APP and payload:
             target_path = path if is_background else (paths_for_native[0] if paths_for_native else path)
@@ -2065,6 +2081,14 @@ class FileManagerWidget(QWidget):
             self.signals.context_menu_action.emit("refresh", path)
         # RESULT_DISMISS：用户主动取消，不做任何动作
         return True
+
+    def _notify_shell_menu_fallback(self):
+        try:
+            win = self.window()
+            if win is not None and hasattr(win, "status_bar"):
+                win.status_bar.set_operation("原生右键菜单已自动降级为 Qt 菜单（本次会话）")
+        except Exception:
+            pass
 
     def _on_context_menu_action(self, action_type: str, path: str):
         self.signals.context_menu_action.emit(action_type, path)
