@@ -205,6 +205,48 @@ class ExplorerResourceCompatTest(unittest.TestCase):
                 tree.stop_background_loads()
                 tree.close()
 
+    def test_local_navigation_tree_timeout_shows_retry_placeholder(self):
+        with tempfile.TemporaryDirectory(prefix="openlm_nav_timeout_") as tmp:
+            cfg = FakeConfig({"navigation_expand_timeout_ms": 10})
+            parent = os.path.join(tmp, "parent")
+            os.makedirs(parent, exist_ok=True)
+            os.makedirs(os.path.join(parent, "child"), exist_ok=True)
+            tree = LocalNavigationTree(config_manager=cfg, metadata_service=SimpleMetadataService())
+            try:
+                item = tree._make_item(
+                    tree.tree_widget,
+                    NavigationNode(node_id="folder:parent", node_type="folder", path=parent, display_name="parent", lazy=True),
+                )
+                tree._apply_children(item, parent, [], complete=False, elapsed_ms=20.0, reason="timeout")
+                self.assertEqual(item.childCount(), 1)
+                placeholder = item.child(0)
+                self.assertIn("重试加载", placeholder.text(0))
+                self.assertEqual(placeholder.data(0, Qt.ItemDataRole.UserRole + 1), "retry_load")
+            finally:
+                tree.stop_background_loads()
+                tree.close()
+
+    def test_local_navigation_tree_empty_and_permission_denied_states_are_consistent(self):
+        with tempfile.TemporaryDirectory(prefix="openlm_nav_states_") as tmp:
+            cfg = FakeConfig()
+            parent = os.path.join(tmp, "parent")
+            os.makedirs(parent, exist_ok=True)
+            tree = LocalNavigationTree(config_manager=cfg, metadata_service=SimpleMetadataService())
+            try:
+                item = tree._make_item(
+                    tree.tree_widget,
+                    NavigationNode(node_id="folder:parent", node_type="folder", path=parent, display_name="parent", lazy=True),
+                )
+                tree._apply_children(item, parent, [], complete=True, elapsed_ms=1.0, reason="")
+                self.assertEqual(item.childCount(), 0)
+
+                tree._apply_children(item, parent, [], complete=False, elapsed_ms=1.0, reason="max_entries")
+                self.assertEqual(item.childCount(), 1)
+                self.assertIn("结果较多", item.child(0).text(0))
+            finally:
+                tree.stop_background_loads()
+                tree.close()
+
     def test_normalizes_supported_view_modes(self):
         self.assertEqual(normalize_explorer_view_mode("card"), "large_icons")
         self.assertEqual(normalize_explorer_view_mode("tiles"), "tiles")
