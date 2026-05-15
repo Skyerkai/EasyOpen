@@ -192,6 +192,7 @@ def _ensure_collate_locale() -> None:
 
 _SORT_KEY_CACHE: dict = {}
 _SORT_KEY_CACHE_MAX = 8192
+LARGE_DATASET_ROWS = 20000
 
 
 def _explorer_name_sort_key(name: str) -> str:
@@ -242,6 +243,7 @@ class FileSortFilterProxyModel(QSortFilterProxyModel):
         self._quick_chip_with_tags = False
         self._quick_chip_with_bundle = False
         self._quick_chip_recent_days = 0
+        self._degrade_mode = False
 
     def set_filter_text(self, text: str):
         self._filter_text = text.strip()
@@ -392,10 +394,17 @@ class FileSortFilterProxyModel(QSortFilterProxyModel):
             return (file_item.bundle_type or "").lower() == (token.get("value", "")).lower()
         return True
 
+    def _refresh_perf_mode(self):
+        source_model = self.sourceModel()
+        total = source_model.rowCount() if source_model is not None else 0
+        self._degrade_mode = total >= LARGE_DATASET_ROWS
+
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:
         source_model = self.sourceModel()
         if not source_model:
             return False
+        if source_row == 0:
+            self._refresh_perf_mode()
 
         index = source_model.index(source_row, 0, source_parent)
         if not index.isValid():
@@ -437,6 +446,9 @@ class FileSortFilterProxyModel(QSortFilterProxyModel):
 
         # 解析后的查询语法（每个 token AND 关系；带 ``-`` 的 token 取反）
         tokens = (self._filter_query or {}).get("tokens", [])
+        if self._degrade_mode:
+            # 大数据集降级：高代价 token 改为后台补偿（当前先跳过保证交互）。
+            tokens = [tok for tok in tokens if tok.get("kind") not in ("tag", "mtime", "ctime", "size")]
         for tok in tokens:
             try:
                 ok = self._token_matches(tok, file_item)

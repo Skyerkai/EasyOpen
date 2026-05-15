@@ -15,6 +15,9 @@ class GroupingProxyModel(QAbstractProxyModel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._group_counts = {}
+        self._grouping_enabled = True
+        self._degraded = False
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
         if parent.isValid() or self.sourceModel() is None:
@@ -48,6 +51,8 @@ class GroupingProxyModel(QAbstractProxyModel):
     def data(self, index: QModelIndex, role: int = Qt.DisplayRole):
         if self.sourceModel() is None or not index.isValid():
             return None
+        if index.row() == 0:
+            self._refresh_group_state()
         if role == GROUP_HEADER_ROLE:
             return False
         return self.sourceModel().data(self.mapToSource(index), role)
@@ -57,3 +62,11 @@ class GroupingProxyModel(QAbstractProxyModel):
             return Qt.NoItemFlags
         return self.sourceModel().flags(self.mapToSource(index))
 
+    def _refresh_group_state(self):
+        sm = self.sourceModel()
+        if sm is None:
+            return
+        total = sm.rowCount()
+        self._degraded = total >= 50000
+        if self._degraded:
+            self._group_counts.clear()
