@@ -478,6 +478,8 @@ class MainWindow(QMainWindow):
     def _retranslate_ui(self):
         app_info = current_app_info()
         self.setWindowTitle(tr("app.title", version=app_info.version))
+        if hasattr(self, "menuBar") and self.menuBar() and hasattr(self.menuBar(), "retranslate_ui"):
+            self.menuBar().retranslate_ui()
         if hasattr(self, "tool_bar") and hasattr(self.tool_bar, "retranslate_ui"):
             self.tool_bar.retranslate_ui()
         if hasattr(self, "status_bar") and hasattr(self.status_bar, "retranslate_ui"):
@@ -486,6 +488,17 @@ class MainWindow(QMainWindow):
             self.workbench_container.retranslate_ui()
         if hasattr(self, "sidebar_widget") and hasattr(self.sidebar_widget, "retranslate_ui"):
             self.sidebar_widget.retranslate_ui()
+        self._refresh_open_dialog_translations()
+
+    def _refresh_open_dialog_translations(self):
+        for widget in QApplication.topLevelWidgets():
+            if widget is self:
+                continue
+            if hasattr(widget, "retranslate_ui"):
+                try:
+                    widget.retranslate_ui()
+                except Exception:
+                    continue
 
     def _refresh_appearance(self):
         IconProvider().clear_cache()
