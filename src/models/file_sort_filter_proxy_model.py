@@ -131,6 +131,7 @@ def parse_filter_query(text: str):
             key = key.strip().lower()
             value = value.strip()
             if not value:
+                tokens.append({"kind": "unknown", "raw": raw, "negate": negate, "reason": "empty"})
                 continue
             if key in ("ext", "type"):
                 exts = [v.strip().lstrip(".").lower() for v in re.split(r"[,，]", value) if v.strip()]
@@ -144,16 +145,22 @@ def parse_filter_query(text: str):
                 parsed = _parse_size_token(value)
                 if parsed is not None:
                     tokens.append({"kind": "size", "op": parsed[0], "bytes": parsed[1], "negate": negate})
+                else:
+                    tokens.append({"kind": "unknown", "raw": raw, "negate": negate, "reason": "size"})
                 continue
             if key in ("mtime", "modified"):
                 parsed = _parse_relative_days(value)
                 if parsed is not None:
                     tokens.append({"kind": "mtime", "op": parsed[0], "ts": parsed[1], "negate": negate})
+                else:
+                    tokens.append({"kind": "unknown", "raw": raw, "negate": negate, "reason": "mtime"})
                 continue
             if key in ("ctime", "created"):
                 parsed = _parse_relative_days(value)
                 if parsed is not None:
                     tokens.append({"kind": "ctime", "op": parsed[0], "ts": parsed[1], "negate": negate})
+                else:
+                    tokens.append({"kind": "unknown", "raw": raw, "negate": negate, "reason": "ctime"})
                 continue
             if key == "is":
                 v = value.lower()
@@ -161,12 +168,14 @@ def parse_filter_query(text: str):
                     tokens.append({"kind": "is", "value": "folder", "negate": negate})
                 elif v in ("file",):
                     tokens.append({"kind": "is", "value": "file", "negate": negate})
+                else:
+                    tokens.append({"kind": "unknown", "raw": raw, "negate": negate, "reason": "is"})
                 continue
             if key == "bundle":
                 tokens.append({"kind": "bundle", "value": value, "negate": negate})
                 continue
             # 未知前缀：当作普通名称 token
-            tokens.append({"kind": "name", "value": raw, "negate": negate})
+            tokens.append({"kind": "unknown", "raw": raw, "negate": negate, "reason": "prefix"})
             continue
         if "*" in raw or "?" in raw:
             tokens.append({"kind": "glob", "value": lower, "negate": negate})
