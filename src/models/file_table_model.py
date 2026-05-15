@@ -143,6 +143,12 @@ EXPLORER_COLUMN_CATALOG = (
     {"id": "app.favorite", "title": "\u9879\u76ee\u6536\u85cf"},
 )
 DEFAULT_EXPLORER_COLUMN_IDS = ("name", "date_modified", "type", "size")
+EXPLORER_COLUMN_PRESETS = (
+    {"id": "general", "title": "General", "column_ids": ("name", "date_modified", "type", "size")},
+    {"id": "dev", "title": "Dev", "column_ids": ("name", "date_modified", "type", "size", "extension", "authors", "tags")},
+    {"id": "media", "title": "Media", "column_ids": ("name", "date_modified", "type", "size", "date_created", "tags", "title")},
+    {"id": "minimal", "title": "Minimal", "column_ids": ("name",)},
+)
 EXPLORER_COMMON_COLUMN_IDS = (
     "name",
     "date_modified",

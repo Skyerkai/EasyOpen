@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from models.explorer_group_model import ExplorerGroupModel
 from models.file_sort_filter_proxy_model import FileSortFilterProxyModel, parse_filter_query
-from models.file_table_model import FileTableModel
+from models.file_table_model import EXPLORER_COLUMN_PRESETS, FileTableModel
 from models.resource_tab_state import normalize_filter_config
 from signals.file_manager_signals import FileManagerSignals
 from services.drop_action_policy import DropActionPolicy
@@ -2307,6 +2307,15 @@ class FileManagerWidget(QWidget):
 
     def _show_header_menu(self, position: QPoint):
         menu = QMenu(self)
+        preset_menu = menu.addMenu("列方案")
+        active_preset = self.get_column_state().get("preset_id", "general")
+        for preset in EXPLORER_COLUMN_PRESETS:
+            act = QAction(str(preset.get("title") or preset.get("id")), preset_menu)
+            act.setCheckable(True)
+            act.setChecked(active_preset == preset.get("id"))
+            act.triggered.connect(lambda *_a, pid=preset.get("id", "general"): self.apply_column_preset(str(pid)))
+            preset_menu.addAction(act)
+        menu.addSeparator()
         common_columns = self.table_model.common_column_indexes() if hasattr(self.table_model, "common_column_indexes") else range(self.table_model.columnCount())
         seen = set()
         for col in common_columns:
@@ -2339,6 +2348,36 @@ class FileManagerWidget(QWidget):
     def _set_column_visible(self, column: int, visible: bool):
         self.table_view.setColumnHidden(column, not visible)
         self._save_column_config()
+
+    def apply_column_preset(self, preset_id: str):
+        preset_id = str(preset_id or "general")
+        preset = next((p for p in EXPLORER_COLUMN_PRESETS if p.get("id") == preset_id), EXPLORER_COLUMN_PRESETS[0])
+        visible_ids = set(preset.get("column_ids") or ())
+        self._restoring_columns = True
+        try:
+            for col in range(self.table_model.columnCount()):
+                col_id = self.table_model.column_id(col)
+                self.table_view.setColumnHidden(col, col_id not in visible_ids)
+        finally:
+            self._restoring_columns = False
+        self._save_column_config()
+
+    def get_column_state(self) -> dict:
+        config = self.config_manager.get(self._column_config_key(), {}) if self.config_manager is not None else {}
+        return {
+            "preset_id": str((config or {}).get("preset_id") or "general"),
+            "overrides": dict((config or {}).get("overrides") or {}),
+        }
+
+    def restore_column_state(self, state: dict):
+        state = dict(state or {})
+        config = self.config_manager.get(self._column_config_key(), {}) if self.config_manager is not None else {}
+        config = dict(config or {})
+        config["preset_id"] = str(state.get("preset_id") or "general")
+        config["overrides"] = dict(state.get("overrides") or {})
+        if self.config_manager is not None:
+            self.config_manager.set(self._column_config_key(), config)
+        self._restore_column_config(apply_sort=False)
 
     def _column_config_key(self):
         return "file_table_columns"
@@ -2430,6 +2469,17 @@ class FileManagerWidget(QWidget):
             return
         header = self.table_view.horizontalHeader()
         existing = self.config_manager.get(self._column_config_key(), {}) or {}
+        preset_id = str(existing.get("preset_id") or "general")
+        preset = next((p for p in EXPLORER_COLUMN_PRESETS if p.get("id") == preset_id), EXPLORER_COLUMN_PRESETS[0])
+        preset_visible_ids = set(preset.get("column_ids") or ())
+        hidden_now = [col for col in range(self.table_model.columnCount()) if self.table_view.isColumnHidden(col)]
+        hidden_ids_now = {self.table_model.column_id(c) for c in hidden_now}
+        all_ids = {self.table_model.column_id(c) for c in range(self.table_model.columnCount())}
+        current_visible_ids = all_ids - hidden_ids_now
+        overrides = {
+            "show": sorted(current_visible_ids - preset_visible_ids),
+            "hide": sorted(preset_visible_ids - current_visible_ids),
+        }
         if getattr(self, "current_view_mode", "detail") != "detail":
             payload = dict(existing) if isinstance(existing, dict) else {}
             payload.setdefault("schema_version", self._COLUMN_SCHEMA_VERSION)
@@ -2438,15 +2488,19 @@ class FileManagerWidget(QWidget):
             payload.setdefault("hidden", [])
             payload["sort_column"] = header.sortIndicatorSection()
             payload["sort_order"] = "desc" if header.sortIndicatorOrder() == Qt.DescendingOrder else "asc"
+            payload["preset_id"] = preset_id
+            payload["overrides"] = overrides
             self.config_manager.set(self._column_config_key(), payload)
             return
         payload = {
             "schema_version": self._COLUMN_SCHEMA_VERSION,
             "schema_cols": self.table_model.columnCount(),
             "widths": {str(col): self.table_view.columnWidth(col) for col in range(self.table_model.columnCount())},
-            "hidden": [col for col in range(self.table_model.columnCount()) if self.table_view.isColumnHidden(col)],
+            "hidden": hidden_now,
             "sort_column": header.sortIndicatorSection(),
             "sort_order": "desc" if header.sortIndicatorOrder() == Qt.DescendingOrder else "asc",
+            "preset_id": preset_id,
+            "overrides": overrides,
         }
         self.config_manager.set(self._column_config_key(), payload)
 
@@ -2543,6 +2597,24 @@ class FileManagerWidget(QWidget):
                 }
         self._restoring_columns = True
         try:
+            preset_id = str(config.get("preset_id") or "general")
+            preset = next((p for p in EXPLORER_COLUMN_PRESETS if p.get("id") == preset_id), EXPLORER_COLUMN_PRESETS[0])
+            preset_visible = {
+                self.table_model.column_index(cid)
+                for cid in (preset.get("column_ids") or ())
+            }
+            preset_visible = {idx for idx in preset_visible if idx >= 0}
+            overrides = dict(config.get("overrides") or {})
+            add_visible = set()
+            remove_visible = set()
+            for v in overrides.get("show", []) or []:
+                idx = self.table_model.column_index(str(v))
+                if idx >= 0:
+                    add_visible.add(idx)
+            for v in overrides.get("hide", []) or []:
+                idx = self.table_model.column_index(str(v))
+                if idx >= 0:
+                    remove_visible.add(idx)
             hidden = set()
             for col in config.get("hidden", []):
                 try:
@@ -2563,6 +2635,10 @@ class FileManagerWidget(QWidget):
             ):
                 hidden = set(forced)
             else:
+                if preset_visible:
+                    hidden = {c for c in range(self.table_model.columnCount()) if c not in preset_visible}
+                hidden -= add_visible
+                hidden |= remove_visible
                 hidden |= forced
             for col in range(self.table_model.columnCount()):
                 self.table_view.setColumnHidden(col, col in hidden)
@@ -2583,7 +2659,7 @@ class FileManagerWidget(QWidget):
                     raw_sort_col = int(config.get("sort_column", 0))
                 except (TypeError, ValueError):
                     raw_sort_col = 0
-                if raw_sort_col < 0 or raw_sort_col > max_col:
+                if raw_sort_col < 0 or raw_sort_col > max_col or raw_sort_col in hidden:
                     sort_column = 0
                 else:
                     sort_column = raw_sort_col
