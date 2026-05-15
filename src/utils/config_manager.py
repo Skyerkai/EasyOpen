@@ -31,6 +31,9 @@ DEFAULT_CONFIG = {
     "external_extensions_enabled": False,
     "feature_gates": {},
     "update_manifest_url": "",
+    "native_shell_menu_mode": "safe",
+    "native_shell_menu_timeout_ms": 1500,
+    "native_shell_menu_auto_fallback": True,
 }
 
 

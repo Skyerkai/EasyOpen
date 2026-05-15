@@ -28,6 +28,7 @@ from widgets.tree_context_menu import TreeContextMenu
 from utils.project_favorite_scope import is_path_under_project_favorites
 from utils.special_paths import is_this_pc_path
 from utils.network_browser import enumerate_network_hosts, enumerate_network_shares
+from services.shell_menu_policy import shell_menu_policy
 def normalize_resource_density(density: str) -> str:
     normalized = (density or "standard").strip().lower()
     if normalized == "normal":
@@ -794,6 +795,7 @@ class LocalNavigationTree(QWidget):
         """侧边栏接入原生 Shell 菜单：成功返回 True 让调用方跳过 Qt 回退。"""
         if not bool(self._config_get("enable_native_shell_context_menu", True)):
             return False
+        policy = shell_menu_policy(self.config_manager)
         try:
             from utils.native_shell_menu import NATIVE_MENU_AVAILABLE, RESULT_APP, RESULT_SHELL, show_native_menu
         except Exception:
@@ -803,6 +805,10 @@ class LocalNavigationTree(QWidget):
         if not path or is_this_pc_path(path) or not os.path.exists(path):
             return False
         is_folder = os.path.isdir(path)
+        allow_native, _reason = policy.should_try_native([path], selected_count=1)
+        if not allow_native:
+            return False
+        started = policy.begin()
         try:
             app_items = self.context_menu.build_native_app_items(
                 path=path,
@@ -829,17 +835,35 @@ class LocalNavigationTree(QWidget):
                 app_items=app_items,
                 background_folder=None,
                 extended_verbs=extended,
+                allowed_shell_classifications=(set(policy.SAFE_CLASSIFICATIONS) if policy.safe_shell_only() else None),
             )
         except Exception:
+            unhealthy, _ = policy.end(started, ok=False, had_exception=True, paths=[path])
+            if unhealthy:
+                self._notify_shell_menu_fallback()
             return False
         if result is None:
+            unhealthy, _ = policy.end(started, ok=False, had_exception=False, paths=[path])
+            if unhealthy:
+                self._notify_shell_menu_fallback()
             return False
+        unhealthy, _ = policy.end(started, ok=True, had_exception=False, paths=[path])
+        if unhealthy:
+            self._notify_shell_menu_fallback()
         kind, payload = result
         if kind == RESULT_APP and payload:
             self.signals.context_menu_action.emit(payload, path)
         elif kind == RESULT_SHELL:
             self.signals.context_menu_action.emit("refresh", path)
         return True
+
+    def _notify_shell_menu_fallback(self):
+        try:
+            win = self.window()
+            if win is not None and hasattr(win, "status_bar"):
+                win.status_bar.set_operation("原生右键菜单已自动降级为 Qt 菜单（本次会话）")
+        except Exception:
+            pass
 
     def _hide_navigation_node(self, node: NavigationNode):
         if not node or not node.node_id:

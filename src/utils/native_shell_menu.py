@@ -66,6 +66,7 @@ def show_native_menu(
     app_items: List[NativeMenuItem],
     background_folder: Optional[str] = None,
     extended_verbs: bool = False,
+    allowed_shell_classifications: Optional[set[str]] = None,
 ) -> Optional[Tuple[str, str]]:
     """Show the merged native context menu and dispatch the selected command.
 
@@ -91,10 +92,10 @@ def show_native_menu(
         if is_background:
             if not background_folder or not os.path.isdir(background_folder):
                 return None
-            return _impl_show_background(int(hwnd_owner or 0), int(x), int(y), background_folder, list(app_items), bool(extended_verbs))
+            return _impl_show_background(int(hwnd_owner or 0), int(x), int(y), background_folder, list(app_items), bool(extended_verbs), allowed_shell_classifications)
         if not paths:
             return None
-        return _impl_show_items(int(hwnd_owner or 0), int(x), int(y), list(paths), list(app_items), bool(extended_verbs))
+        return _impl_show_items(int(hwnd_owner or 0), int(x), int(y), list(paths), list(app_items), bool(extended_verbs), allowed_shell_classifications)
     except Exception:  # noqa: BLE001
         _LOG.warning("native shell menu failed", exc_info=True)
         return None
@@ -780,6 +781,7 @@ if NATIVE_MENU_AVAILABLE:
         paths: List[str],
         app_items: List[NativeMenuItem],
         extended: bool,
+        allowed_shell_classifications: Optional[set[str]] = None,
     ) -> Optional[Tuple[str, str]]:
         norm_paths = []
         for p in paths:
@@ -904,7 +906,7 @@ if NATIVE_MENU_AVAILABLE:
                 flags |= CMF_EXTENDEDVERBS
             _icm_QueryContextMenu(ctx_menu, hmenu, next_index, _SHELL_CMD_FIRST, _SHELL_CMD_LAST, flags)
             return _track_and_dispatch(
-                hmenu, ctx_menu, hwnd_helper, x, y, id_to_action, ap, primary_path=ap
+                hmenu, ctx_menu, hwnd_helper, x, y, id_to_action, ap, primary_path=ap, allowed_shell_classifications=allowed_shell_classifications
             )
         finally:
             if hmenu:
@@ -926,6 +928,7 @@ if NATIVE_MENU_AVAILABLE:
         id_to_action: dict,
         directory: str,
         primary_path: str = "",
+        allowed_shell_classifications: Optional[set[str]] = None,
     ) -> Optional[Tuple[str, str]]:
         global _g_active_ctx_menu
         _g_active_ctx_menu = ctx_menu
@@ -969,6 +972,8 @@ if NATIVE_MENU_AVAILABLE:
             # 拦截文件夹默认 Open：让本软件在内部新标签/当前标签页打开，避免再启 Explorer
             if primary_path and classified == "open" and os.path.isdir(primary_path):
                 return (RESULT_APP, "open")
+            if allowed_shell_classifications is not None and classified not in allowed_shell_classifications:
+                return (RESULT_DISMISS, "")
             ok, hr = _invoke_shell_command(ctx_menu, shell_idx, hwnd_helper, directory, x, y)
             if ok:
                 return (RESULT_SHELL, "")
