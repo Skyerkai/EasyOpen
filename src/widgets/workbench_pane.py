@@ -18,6 +18,7 @@ from widgets.file_manager_widget import FileManagerWidget, normalize_explorer_vi
 from widgets.resource_tab_filter_dialog import ResourceTabFilterDialog
 from widgets.wrapping_tab_bar import WrappingTabBar
 from models.resource_tab_state import ResourceTabDragPayload, ResourceTabState, clean_color, normalize_filter_config
+from models.tab_group_model import TabGroupModel
 from services.resource_service import ResourceService
 from services.async_file_enumerator import enumerate_directory
 from services.shortcut_registry import ShortcutRegistry
@@ -730,6 +731,25 @@ class WorkbenchPane(QFrame):
             }
         return self._resource_tabs_meta[widget]
 
+    def _group_for_meta(self, meta: dict) -> TabGroupModel | None:
+        group_id = str(meta.get("group_id") or "").strip()
+        if not group_id:
+            return None
+        return TabGroupModel(
+            group_id=group_id,
+            name=str(meta.get("group_name") or group_id).strip(),
+            color=clean_color(meta.get("group_fg_color")) or clean_color(meta.get("group_bg_color")),
+            collapsed=False,
+            order=0,
+            tab_ids=[],
+        )
+
+    def _group_name_for_widget(self, widget) -> str:
+        if not self._is_resource_widget(widget):
+            return ""
+        group = self._group_for_meta(self._resource_meta(widget))
+        return group.name if group else ""
+
     def _resource_tab_state_for_widget(self, widget) -> ResourceTabState:
         meta = self._resource_meta(widget)
         filter_config = widget.get_filter_config() if hasattr(widget, "get_filter_config") else meta.get("filter_config", {})
@@ -1089,7 +1109,7 @@ class WorkbenchPane(QFrame):
         meta = self._resource_meta(widget)
         p = meta.get("path") or ""
         title = tab_title_for_path(p) if p else "资源"
-        group_name = str(meta.get("group_name") or "").strip()
+        group_name = self._group_name_for_widget(widget)
         grouped_title = f"[{group_name}] {title}" if group_name else title
         return f"📍 {grouped_title}" if meta.get("pinned") else grouped_title
 
@@ -1259,6 +1279,21 @@ class WorkbenchPane(QFrame):
                 tabs.append(tw)
         return tabs or [widget]
 
+    def _sync_group_name(self, group_id: str, group_name: str):
+        gid = str(group_id or "").strip()
+        if not gid:
+            return
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if not self._is_resource_widget(tw):
+                continue
+            meta = self._resource_meta(tw)
+            if str(meta.get("group_id") or "").strip() == gid:
+                meta["group_name"] = group_name
+                idx = self.resource_tabs.indexOf(tw)
+                if idx >= 0:
+                    self.resource_tabs.setTabText(idx, self._tab_title_for_widget(tw))
+
     def _close_group_tabs(self, widget):
         tabs = [tw for tw in self._tabs_in_same_group(widget) if not self._resource_meta(tw).get("pinned")]
         for tw in tabs:
@@ -1340,6 +1375,7 @@ class WorkbenchPane(QFrame):
             group_id = group_name
         meta["group_id"] = group_id
         meta["group_name"] = group_name
+        self._sync_group_name(group_id, group_name)
         self._reflow_resource_tabs_by_group(widget)
         idx = self.resource_tabs.indexOf(widget)
         if idx >= 0:
@@ -1498,8 +1534,9 @@ class WorkbenchPane(QFrame):
         clear_group.triggered.connect(lambda *_a, tw=widget: self._clear_resource_tab_group(tw))
         menu.addAction(clear_group)
         group_tabs = self._tabs_in_same_group(widget)
-        group_id = str(meta.get("group_id") or "").strip()
-        group_name = str(meta.get("group_name") or "").strip() or group_id
+        group = self._group_for_meta(meta)
+        group_id = group.group_id if group else ""
+        group_name = group.name if group else ""
         close_group = QAction(f"关闭分组标签 ({group_name or '未分组'})", menu)
         close_group.setEnabled(len(group_tabs) > 1 and self.resource_tabs.count() > 1)
         close_group.triggered.connect(lambda *_a, tw=widget: self._close_group_tabs(tw))
@@ -1733,11 +1770,21 @@ class WorkbenchPane(QFrame):
     def export_state(self):
         resource_tabs = []
         resource_tab_settings = []
+        tab_groups = {}
+        tab_group_refs = {}
         current_resource_index = 0
         for idx in range(self.resource_tabs.count()):
             widget = self.resource_tabs.widget(idx)
             if self._is_resource_widget(widget):
                 tab_state = self._resource_tab_state_for_widget(widget)
+                tab_id = tab_state.path
+                group = self._group_for_meta(self._resource_meta(widget))
+                if group and group.group_id:
+                    if group.group_id not in tab_groups:
+                        group.order = len(tab_groups)
+                        tab_groups[group.group_id] = group.to_dict()
+                    tab_groups[group.group_id]["tab_ids"].append(tab_id)
+                    tab_group_refs[tab_id] = group.group_id
                 resource_tabs.append(tab_state.path)
                 resource_tab_settings.append(tab_state.to_settings())
                 if idx == self.resource_tabs.currentIndex():
@@ -1748,6 +1795,8 @@ class WorkbenchPane(QFrame):
             "selected_path": self.selected_path,
             "resource_tabs": resource_tabs,
             "resource_tab_settings": resource_tab_settings,
+            "tab_groups": tab_groups,
+            "tab_group_refs": tab_group_refs,
             "active_resource_index": current_resource_index,
             "open_files": open_files,
             "active_preview_index": 0,
@@ -1767,6 +1816,13 @@ class WorkbenchPane(QFrame):
         # 过滤无效的资源路径
         valid_tabs = [path for path in resource_tabs if path and (is_this_pc_path(path) or os.path.isdir(path))]
         tab_settings = state.get("resource_tab_settings") or []
+        groups_raw = state.get("tab_groups") or {}
+        group_refs = state.get("tab_group_refs") or {}
+        group_map = {}
+        for gid, payload in groups_raw.items():
+            model = TabGroupModel.from_dict({"group_id": gid, **(payload or {})})
+            if model.group_id:
+                group_map[model.group_id] = model
 
         if not valid_tabs:
             self._create_resource_tab(self.workspace_root or "", title="资源", load=True, select=True)
@@ -1777,7 +1833,15 @@ class WorkbenchPane(QFrame):
                 self._create_resource_tab(path, title=title, load=False, select=False)
                 w = self.resource_tabs.widget(self.resource_tabs.count() - 1)
                 if self._is_resource_widget(w) and j < len(tab_settings):
-                    self._apply_resource_tab_state(w, ResourceTabState.from_parts(path, tab_settings[j] or {}))
+                    merged = dict(tab_settings[j] or {})
+                    group_id = str(group_refs.get(path) or merged.get("group_id") or "").strip()
+                    group = group_map.get(group_id)
+                    if group_id:
+                        merged["group_id"] = group_id
+                    if group:
+                        merged["group_name"] = group.name
+                        merged["group_fg_color"] = group.color
+                    self._apply_resource_tab_state(w, ResourceTabState.from_parts(path, merged))
             self.resource_tabs.blockSignals(False)
         idx = min(max(state.get("active_resource_index", 0), 0), self.resource_tabs.count() - 1)
         self.resource_tabs.setCurrentIndex(idx)
