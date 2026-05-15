@@ -977,6 +977,39 @@ class WorkbenchPane(QFrame):
             else:
                 tab_bar.setTabTextColor(idx, QColor(fg_color))
 
+    def _reflow_resource_tabs_by_group(self, focus_widget=None):
+        """将同组标签整理到相邻位置，接近浏览器分组的连续排布体验。"""
+        tab_bar = self.resource_tabs.tabBar()
+        if tab_bar is None or self.resource_tabs.count() <= 1:
+            return
+        current = focus_widget if self._is_resource_widget(focus_widget) else self._current_resource_widget()
+        priority = str(self._resource_meta(current).get("group_id") or "").strip() if current else ""
+        items = []
+        for idx in range(self.resource_tabs.count()):
+            w = self.resource_tabs.widget(idx)
+            if not self._is_resource_widget(w):
+                continue
+            meta = self._resource_meta(w)
+            gid = str(meta.get("group_id") or "").strip()
+            pinned = bool(meta.get("pinned"))
+            items.append((idx, w, gid, pinned))
+
+        def _sort_key(entry):
+            idx, _w, gid, pinned = entry
+            return (
+                0 if pinned else 1,
+                0 if gid and gid == priority else 1,
+                0 if gid else 1,
+                gid.casefold() if gid else "",
+                idx,
+            )
+
+        ordered = sorted(items, key=_sort_key)
+        for target_idx, (_old_idx, w, _gid, _pinned) in enumerate(ordered):
+            cur_idx = self.resource_tabs.indexOf(w)
+            if cur_idx != target_idx and cur_idx >= 0:
+                tab_bar.moveTab(cur_idx, target_idx)
+
     def _set_mode(self, mode):
         self.stack.setCurrentWidget(self.resource_page)
         widget = self._current_resource_widget()
@@ -1055,11 +1088,10 @@ class WorkbenchPane(QFrame):
             return ""
         meta = self._resource_meta(widget)
         p = meta.get("path") or ""
-        if meta.get("pinned"):
-            title = tab_title_for_path(p) if p else "资源"
-            return f"📍 {title}"
         title = tab_title_for_path(p) if p else "资源"
-        return f"[钉] {title}" if meta.get("pinned") else title
+        group_name = str(meta.get("group_name") or "").strip()
+        grouped_title = f"[{group_name}] {title}" if group_name else title
+        return f"📍 {grouped_title}" if meta.get("pinned") else grouped_title
 
     def _set_resource_tab_pinned(self, widget, pinned: bool):
         if not self._is_resource_widget(widget):
@@ -1308,6 +1340,10 @@ class WorkbenchPane(QFrame):
             group_id = group_name
         meta["group_id"] = group_id
         meta["group_name"] = group_name
+        self._reflow_resource_tabs_by_group(widget)
+        idx = self.resource_tabs.indexOf(widget)
+        if idx >= 0:
+            self.resource_tabs.setTabText(idx, self._tab_title_for_widget(widget))
         self._refresh_tab_colors()
 
     def _clear_resource_tab_group(self, widget):
@@ -1317,6 +1353,10 @@ class WorkbenchPane(QFrame):
         meta["group_id"] = ""
         meta["group_name"] = ""
         meta["group_header_pinned"] = False
+        self._reflow_resource_tabs_by_group(widget)
+        idx = self.resource_tabs.indexOf(widget)
+        if idx >= 0:
+            self.resource_tabs.setTabText(idx, self._tab_title_for_widget(widget))
         self._refresh_tab_colors()
 
     def _on_resource_tab_bar_context_menu(self, pos: QPoint):

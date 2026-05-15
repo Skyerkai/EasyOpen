@@ -792,7 +792,7 @@ class LocalNavigationTree(QWidget):
 
     def _try_native_context_menu(self, global_position: QPoint, path: str) -> bool:
         """侧边栏接入原生 Shell 菜单：成功返回 True 让调用方跳过 Qt 回退。"""
-        if not bool(self._config_get("enable_native_shell_context_menu", False)):
+        if not bool(self._config_get("enable_native_shell_context_menu", True)):
             return False
         try:
             from utils.native_shell_menu import NATIVE_MENU_AVAILABLE, RESULT_APP, RESULT_SHELL, show_native_menu
