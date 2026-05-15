@@ -36,7 +36,7 @@ def normalize_resource_density(density: str) -> str:
 
 
 class NavigationLoadWorker(QObject):
-    finished = Signal(int, str, object, bool, float)
+    finished = Signal(int, str, object, bool, float, str)
 
     def __init__(self, token: int, path: str, include_hidden: bool, timeout_ms: int = 800, max_entries: int = 5000):
         super().__init__()
@@ -55,7 +55,10 @@ class NavigationLoadWorker(QObject):
             max_entries=self.max_entries,
         )
         rows = [(entry.path, entry.name) for entry in entries]
-        self.finished.emit(self.token, self.path, rows, complete, elapsed)
+        reason = ""
+        if not complete:
+            reason = "timeout" if elapsed >= max(1, self.timeout_ms) else "max_entries"
+        self.finished.emit(self.token, self.path, rows, complete, elapsed, reason)
 
 
 class LocalTreeWidget(QTreeWidget):
@@ -121,6 +124,7 @@ class LocalNavigationTree(QWidget):
         self._load_token = 0
         self._pending_items = {}
         self._children_cache = {}
+        self._refreshing_paths = set()
         self._setup_ui()
         self._setup_connections()
         self._restore_navigation_font()
@@ -331,6 +335,9 @@ class LocalNavigationTree(QWidget):
         cached = self._cached_children(node.path)
         if cached is not None:
             self._apply_children(item, node.path, cached, complete=True, elapsed_ms=0.0)
+            if node.path not in self._refreshing_paths:
+                self._refreshing_paths.add(node.path)
+                self._start_child_load(item, node.path, background_refresh=True)
             return
         item.takeChildren()
         loading = QTreeWidgetItem(item)
@@ -342,15 +349,19 @@ class LocalNavigationTree(QWidget):
         )
         self._start_child_load(item, node.path)
 
-    def _start_child_load(self, item: QTreeWidgetItem, path: str):
+    def _start_child_load(self, item: QTreeWidgetItem, path: str, background_refresh: bool = False):
         self._load_token += 1
         token = self._load_token
         thread = QThread(self)
-        timeout_ms = self._config_get("navigation_expand_timeout_ms", 800)
-        worker = NavigationLoadWorker(token, path, self._show_hidden, timeout_ms=timeout_ms)
+        is_network = path.startswith("\\\\") or path.lower().startswith("network://")
+        timeout_key = "navigation_expand_timeout_network_ms" if is_network else "navigation_expand_timeout_ms"
+        max_entries_key = "navigation_expand_max_entries_network" if is_network else "navigation_expand_max_entries_local"
+        timeout_ms = self._config_get(timeout_key, self._config_get("navigation_expand_timeout_ms", 800))
+        max_entries = self._config_get(max_entries_key, 2000 if is_network else 5000)
+        worker = NavigationLoadWorker(token, path, self._show_hidden, timeout_ms=timeout_ms, max_entries=max_entries)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        self._pending_items[token] = item
+        self._pending_items[token] = (item, background_refresh)
         worker.finished.connect(self._on_worker_children_loaded, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(thread.quit)
         worker.finished.connect(lambda *args, w=worker: self._load_workers.remove(w) if w in self._load_workers else None)
@@ -361,9 +372,12 @@ class LocalNavigationTree(QWidget):
         self._load_workers.append(worker)
         thread.start()
 
-    def _on_worker_children_loaded(self, token: int, path: str, rows, complete: bool, elapsed_ms: float):
-        item = self._pending_items.pop(token, None)
-        self._on_children_loaded(token, item, path, rows, complete, elapsed_ms)
+    def _on_worker_children_loaded(self, token: int, path: str, rows, complete: bool, elapsed_ms: float, reason: str):
+        payload = self._pending_items.pop(token, None)
+        if path in self._refreshing_paths:
+            self._refreshing_paths.discard(path)
+        item, background_refresh = payload if isinstance(payload, tuple) else (payload, False)
+        self._on_children_loaded(token, item, path, rows, complete, elapsed_ms, reason, background_refresh)
 
     def _cache_signature(self, path: str):
         try:
@@ -396,10 +410,20 @@ class LocalNavigationTree(QWidget):
             for old_key, _value in oldest:
                 self._children_cache.pop(old_key, None)
 
-    def _on_children_loaded(self, token: int, item: QTreeWidgetItem, path: str, rows, complete: bool, elapsed_ms: float):
+    def _on_children_loaded(
+        self,
+        token: int,
+        item: QTreeWidgetItem,
+        path: str,
+        rows,
+        complete: bool,
+        elapsed_ms: float,
+        reason: str,
+        background_refresh: bool = False,
+    ):
         if token != self._load_token:
             return
-        self._apply_children(item, path, rows, complete=complete, elapsed_ms=elapsed_ms)
+        self._apply_children(item, path, rows, complete=complete, elapsed_ms=elapsed_ms, reason=reason, background_refresh=background_refresh)
 
     def stop_background_loads(self):
         self._load_token += 1
@@ -418,7 +442,16 @@ class LocalNavigationTree(QWidget):
         self.stop_background_loads()
         super().closeEvent(event)
 
-    def _apply_children(self, item: QTreeWidgetItem, path: str, rows, complete: bool, elapsed_ms: float):
+    def _apply_children(
+        self,
+        item: QTreeWidgetItem,
+        path: str,
+        rows,
+        complete: bool,
+        elapsed_ms: float,
+        reason: str = "",
+        background_refresh: bool = False,
+    ):
         if item is None:
             return
         try:
@@ -440,9 +473,13 @@ class LocalNavigationTree(QWidget):
                     capabilities=("open", "open_new_tab", "pin_quick", "pin_project"),
                 )
                 self._make_item(item, child_node)
-            if not complete:
+            if not complete and not background_refresh:
                 more_item = QTreeWidgetItem(item)
-                more_item.setText(0, "结果较多，请刷新继续加载...")
+                if reason == "timeout":
+                    more_item.setText(0, "加载超时，点击重试加载")
+                    more_item.setData(0, Qt.ItemDataRole.UserRole + 1, "retry_load")
+                else:
+                    more_item.setText(0, "结果较多，请刷新继续加载...")
                 more_item.setData(
                     0,
                     Qt.ItemDataRole.UserRole,
@@ -626,6 +663,15 @@ class LocalNavigationTree(QWidget):
 
     def _on_item_clicked(self, item: QTreeWidgetItem, column: int):
         _ = column
+        if item.data(0, Qt.ItemDataRole.UserRole + 1) == "retry_load":
+            parent = item.parent()
+            if parent is not None:
+                parent_node = parent.data(0, Qt.ItemDataRole.UserRole)
+                if isinstance(parent_node, NavigationNode):
+                    parent_node.children_loaded = False
+                    parent.setData(0, Qt.ItemDataRole.UserRole, parent_node)
+                    self._load_children(parent)
+            return
         path = self._node_path(item)
         node = item.data(0, Qt.ItemDataRole.UserRole)
         if not path or (isinstance(node, NavigationNode) and node.node_type == "network_root"):
