@@ -788,6 +788,35 @@ class ExplorerResourceCompatTest(unittest.TestCase):
             pane.stop_background_loads()
             pane.close()
 
+    def test_resource_tabs_restore_column_preset_and_widths_after_reopen(self):
+        cfg = FakeConfig({"view_mode": "detail"})
+        pane = WorkbenchPane("1", config_manager=cfg)
+        try:
+            w1 = pane.get_current_resource_widget()
+            w1.apply_column_preset("minimal")
+            w1.table_view.setColumnWidth(0, 333)
+            pane._open_resource_tab(os.getcwd(), select=False)
+            w2 = pane.resource_tabs.widget(1)
+            w2.apply_column_preset("dev")
+            w2.table_view.setColumnWidth(0, 444)
+            state = pane.export_state()
+        finally:
+            pane.stop_background_loads()
+            pane.close()
+
+        pane2 = WorkbenchPane("2", config_manager=cfg)
+        try:
+            pane2.restore_state(state)
+            rw1 = pane2.resource_tabs.widget(0)
+            rw2 = pane2.resource_tabs.widget(1)
+            self.assertEqual(rw1.get_column_state().get("preset_id"), "minimal")
+            self.assertEqual(rw2.get_column_state().get("preset_id"), "dev")
+            self.assertEqual(rw1.table_view.columnWidth(0), 333)
+            self.assertEqual(rw2.table_view.columnWidth(0), 444)
+        finally:
+            pane2.stop_background_loads()
+            pane2.close()
+
     def test_auto_organize_preview_matches_rules_without_moving_files(self):
         cfg = FakeConfig()
         service = AutoOrganizeRuleService(cfg)

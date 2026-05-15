@@ -717,6 +717,8 @@ class WorkbenchPane(QFrame):
                 "pinned": False,
                 "sort_state": {"column": 0, "order": "asc"},
                 "group_state": {"key": "", "order": "asc", "collapsed": []},
+                "column_preset_id": "general",
+                "column_overrides": {},
                 "tab_bg_color": "",
                 "tab_fg_color": "",
                 "stale": False,
@@ -738,6 +740,12 @@ class WorkbenchPane(QFrame):
             "group_state": widget.get_group_state()
             if hasattr(widget, "get_group_state")
             else meta.get("group_state", {"key": "", "order": "asc", "collapsed": []}),
+            "column_preset_id": (widget.get_column_state() or {}).get("preset_id", "general")
+            if hasattr(widget, "get_column_state")
+            else meta.get("column_preset_id", "general"),
+            "column_overrides": (widget.get_column_state() or {}).get("overrides", {})
+            if hasattr(widget, "get_column_state")
+            else meta.get("column_overrides", {}),
             "tab_bg_color": meta.get("tab_bg_color", ""),
             "tab_fg_color": meta.get("tab_fg_color", ""),
         }
@@ -783,6 +791,10 @@ class WorkbenchPane(QFrame):
         meta["group_state"] = dict(state.group_state or {"key": "", "order": "asc", "collapsed": []})
         if hasattr(widget, "restore_group_state"):
             widget.restore_group_state(meta["group_state"])
+        meta["column_preset_id"] = str(state.column_preset_id or "general")
+        meta["column_overrides"] = dict(state.column_overrides or {})
+        if hasattr(widget, "restore_column_state"):
+            widget.restore_column_state({"preset_id": meta["column_preset_id"], "overrides": meta["column_overrides"]})
         meta["tab_bg_color"] = clean_color(state.tab_bg_color)
         meta["tab_fg_color"] = clean_color(state.tab_fg_color)
         meta["stale"] = False
@@ -1255,6 +1267,17 @@ class WorkbenchPane(QFrame):
         desc.setChecked(sort_order == Qt.SortOrder.DescendingOrder)
         desc.triggered.connect(lambda *_: self._set_resource_tab_sort(widget, _key_for_col(sort_col), Qt.SortOrder.DescendingOrder))
         sort_menu.addAction(desc)
+        sort_menu.addSeparator()
+        column_preset_menu = sort_menu.addMenu("列方案")
+        cur_preset = "general"
+        if hasattr(widget, "get_column_state"):
+            cur_preset = str((widget.get_column_state() or {}).get("preset_id") or "general")
+        for pid, label in (("general", "General"), ("dev", "Dev"), ("media", "Media"), ("minimal", "Minimal")):
+            p = QAction(label, column_preset_menu)
+            p.setCheckable(True)
+            p.setChecked(cur_preset == pid)
+            p.triggered.connect(lambda *_a, tw=widget, preset_id=pid: tw.apply_column_preset(preset_id) if hasattr(tw, "apply_column_preset") else None)
+            column_preset_menu.addAction(p)
         sort_menu.addSeparator()
         more_sort = QAction("更多(M)...", sort_menu)
         more_sort.triggered.connect(lambda *_: widget._show_header_menu(widget.table_view.horizontalHeader().pos()))

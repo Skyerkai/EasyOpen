@@ -78,6 +78,8 @@ class ResourceTabState:
     pinned: bool = False
     sort_state: dict = field(default_factory=lambda: {"column": 0, "order": "asc"})
     group_state: dict = field(default_factory=lambda: {"key": "", "order": "asc", "collapsed": []})
+    column_preset_id: str = "general"
+    column_overrides: dict = field(default_factory=dict)
     tab_bg_color: str = ""
     tab_fg_color: str = ""
 
@@ -95,6 +97,8 @@ class ResourceTabState:
             pinned=bool(settings.get("pinned")),
             sort_state=dict(settings.get("sort_state") or {"column": 0, "order": "asc"}),
             group_state=dict(settings.get("group_state") or {"key": "", "order": "asc", "collapsed": []}),
+            column_preset_id=str(settings.get("column_preset_id") or "general"),
+            column_overrides=dict(settings.get("column_overrides") or {}),
             tab_bg_color=colors.background,
             tab_fg_color=colors.foreground,
         )
@@ -114,6 +118,8 @@ class ResourceTabState:
             "pinned": bool(self.pinned),
             "sort_state": dict(self.sort_state or {"column": 0, "order": "asc"}),
             "group_state": dict(self.group_state or {"key": "", "order": "asc", "collapsed": []}),
+            "column_preset_id": str(self.column_preset_id or "general"),
+            "column_overrides": dict(self.column_overrides or {}),
             "tab_bg_color": clean_color(self.tab_bg_color),
             "tab_fg_color": clean_color(self.tab_fg_color),
         }
