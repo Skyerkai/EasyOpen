@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from html import escape
 from pathlib import Path
@@ -44,7 +45,7 @@ from PySide6.QtWidgets import (
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from models.explorer_group_model import ExplorerGroupModel
-from models.file_sort_filter_proxy_model import FileSortFilterProxyModel
+from models.file_sort_filter_proxy_model import FileSortFilterProxyModel, parse_filter_query
 from models.file_table_model import FileTableModel
 from models.resource_tab_state import normalize_filter_config
 from signals.file_manager_signals import FileManagerSignals
@@ -1190,6 +1191,12 @@ class FileManagerWidget(QWidget):
         chips_layout.addStretch(1)
         self._chips_bar.setVisible(False)
         layout.addWidget(self._chips_bar)
+        self._query_chips_bar = QWidget(self)
+        self._query_chips_layout = QHBoxLayout(self._query_chips_bar)
+        self._query_chips_layout.setContentsMargins(2, 0, 2, 0)
+        self._query_chips_layout.setSpacing(4)
+        self._query_chips_bar.setVisible(False)
+        layout.addWidget(self._query_chips_bar)
 
         self.table_model = FileTableModel()
         self.proxy_model = FileSortFilterProxyModel()
@@ -1358,6 +1365,7 @@ class FileManagerWidget(QWidget):
 
     def _on_folder_filter_text_changed(self, text: str):
         self._pending_filter_text = text or ""
+        self._render_query_token_chips(self._pending_filter_text)
         self._filter_config = normalize_filter_config(self._filter_config, self._pending_filter_text)
         self._filter_config["name"] = (self._pending_filter_text or "").strip()
         self._filter_apply_timer.start()
@@ -1384,6 +1392,7 @@ class FileManagerWidget(QWidget):
     def show_folder_filter(self):
         self.folder_filter_edit.setVisible(True)
         self._chips_bar.setVisible(True)
+        self._query_chips_bar.setVisible(True)
         self.folder_filter_edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.folder_filter_edit.selectAll()
 
@@ -1468,8 +1477,68 @@ class FileManagerWidget(QWidget):
         self.folder_filter_edit.setText(text or "")
         self.folder_filter_edit.blockSignals(False)
         self._pending_filter_text = text or ""
+        self._render_query_token_chips(self._pending_filter_text)
         self._filter_apply_timer.stop()
         self.proxy_model.set_filter_text((text or "").strip())
+
+    def _render_query_token_chips(self, text: str):
+        while self._query_chips_layout.count():
+            item = self._query_chips_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        parsed = parse_filter_query(text or "")
+        supported = {"ext", "tag", "size", "mtime", "is", "unknown"}
+        tokens = [t for t in (parsed.get("tokens") or []) if t.get("kind") in supported]
+        for idx, tok in enumerate(tokens):
+            kind = tok.get("kind")
+            negate = bool(tok.get("negate"))
+            raw = tok.get("raw") or self._token_to_text(tok)
+            label = self._token_to_text(tok)
+            if kind == "unknown":
+                label = f"未识别: {raw}"
+            if negate:
+                label = f"¬ {label}"
+            btn = QPushButton(label, self._query_chips_bar)
+            btn.setFlat(True)
+            style = (
+                "QPushButton { padding:2px 8px; border:1px solid #f59e0b; border-radius:10px; background:#fffbeb; color:#92400e;}"
+                if kind == "unknown"
+                else "QPushButton { padding:2px 8px; border:1px solid #bfdbfe; border-radius:10px; background:#eff6ff; color:#1e3a8a;}"
+            )
+            btn.setStyleSheet(style)
+            btn.clicked.connect(lambda _=False, i=idx: self._remove_query_chip(i))
+            self._query_chips_layout.addWidget(btn)
+        self._query_chips_layout.addStretch(1)
+        self._query_chips_bar.setVisible(bool(tokens) and self.folder_filter_edit.isVisible())
+
+    def _token_to_text(self, tok: dict) -> str:
+        kind = tok.get("kind")
+        if kind == "ext":
+            return "ext:" + ",".join(tok.get("exts") or [])
+        if kind == "tag":
+            return f"tag:{tok.get('value', '')}"
+        if kind == "size":
+            return f"size:{tok.get('op', '>=')}{int(tok.get('bytes', 0))}"
+        if kind == "mtime":
+            return "mtime:"
+        if kind == "is":
+            return f"is:{tok.get('value', '')}"
+        return tok.get("raw", "")
+
+    def _remove_query_chip(self, chip_idx: int):
+        parts = re.findall(r'"[^"]*"|\S+', self.folder_filter_edit.text() or "")
+        filtered_parts = []
+        matched_idx = -1
+        for part in parts:
+            parsed = parse_filter_query(part)
+            kind = ((parsed.get("tokens") or [{}])[0]).get("kind")
+            if kind in {"ext", "tag", "size", "mtime", "is", "unknown"}:
+                matched_idx += 1
+                if matched_idx == chip_idx:
+                    continue
+            filtered_parts.append(part)
+        self.set_folder_filter_text(" ".join(filtered_parts))
 
     def get_folder_filter_line_text(self) -> str:
         return (self.folder_filter_edit.text() or "").strip()

@@ -16,6 +16,7 @@ from services.open_with_icon_resolver import OpenWithIconResolver
 from services.open_with_service import OpenWithService
 from widgets.file_manager_widget import FileManagerWidget
 from widgets.open_with_settings_dialog import OpenWithSettingsDialog
+from models.file_sort_filter_proxy_model import parse_filter_query
 
 
 class FakeConfig:
@@ -128,6 +129,27 @@ class ResourcePagePolishTest(unittest.TestCase):
         ])
         resolver.icon_for_extension(".txt")
         self.assertIn((".txt", service.get_revision(), "custom_txt"), resolver._cache)
+
+    def test_filter_query_chips_sync_with_complex_query(self):
+        widget = FileManagerWidget(config_manager=FakeConfig())
+        try:
+            widget.show_folder_filter()
+            query = 'ext:md,pdf -tag:"work/urgent" mtime:>=2024-01-01 is:file size:>1MB foo badkey:bar'
+            widget.set_folder_filter_text(query)
+            parsed = parse_filter_query(query)
+            token_kinds = [t.get("kind") for t in parsed.get("tokens", [])]
+            self.assertIn("ext", token_kinds)
+            self.assertIn("mtime", token_kinds)
+            self.assertIn("is", token_kinds)
+            self.assertIn("unknown", token_kinds)
+            chip_labels = [widget._query_chips_layout.itemAt(i).widget().text() for i in range(widget._query_chips_layout.count() - 1)]
+            self.assertTrue(any("未识别" in s for s in chip_labels))
+            before = widget.get_folder_filter_line_text()
+            widget._remove_query_chip(0)
+            after = widget.get_folder_filter_line_text()
+            self.assertNotEqual(before, after)
+        finally:
+            widget.close()
 
 
 if __name__ == "__main__":
