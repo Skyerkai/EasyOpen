@@ -5,13 +5,17 @@ import json
 
 from PySide6.QtCore import QMimeData, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDrag, QIcon, QMouseEvent, QPainter, QPaintEvent, QPen
-from PySide6.QtWidgets import QApplication, QSizePolicy, QStyle, QStyleOptionTab, QTabBar
+from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QStyle, QStyleOptionTab, QTabBar
 
 
 class WrappingTabBar(QTabBar):
     RESOURCE_TAB_MIME = "application/x-openlm-resource-tab"
     tabPayloadDropped = Signal(dict, int, str)
     externalTabMoveCompleted = Signal(int)
+    groupHeaderClicked = Signal(str)
+    groupHeaderContextMenuRequested = Signal(str, QPoint)
+    tabDroppedToGroup = Signal(int, str)
+    tabDraggedOutOfGroup = Signal(int)
 
     """Multi-row wrapping tab bar with same-row priority and custom drag reordering.
 
@@ -45,6 +49,8 @@ class WrappingTabBar(QTabBar):
         self._hover_close_idx: int = -1
         self._press_close_idx: int = -1
         self._tab_drag_exporter = None
+        self._group_provider = None
+        self._group_headers: list[dict] = []
 
         self.setExpanding(False)
         self.setUsesScrollButtons(False)
@@ -81,6 +87,9 @@ class WrappingTabBar(QTabBar):
 
     def set_tab_drag_exporter(self, callback) -> None:
         self._tab_drag_exporter = callback
+    def set_group_provider(self, callback) -> None:
+        self._group_provider = callback
+        self._rebuild_layout()
 
     def set_tab_colors(self, index: int, background: str = "", foreground: str = "") -> None:
         bg = QColor(background) if background else QColor()
@@ -242,6 +251,7 @@ class WrappingTabBar(QTabBar):
 
     def _rebuild_layout(self):
         self._rects = self._layout_rects()
+        self._group_headers = self._layout_group_headers()
         target_h = self._expected_height()
         if self.minimumHeight() != target_h or self.maximumHeight() != target_h:
             # 强制 QTabWidget 给出我们需要的高度
@@ -284,6 +294,25 @@ class WrappingTabBar(QTabBar):
                     self.setTabButton(idx, side, None)
                 except Exception:
                     pass
+
+    def _layout_group_headers(self) -> list[dict]:
+        if self._group_provider is None:
+            return []
+        headers: list[dict] = []
+        for idx in range(self.count()):
+            rect = self._rects.get(idx)
+            if rect is None:
+                continue
+            meta = self._group_provider(idx) or {}
+            gid = str(meta.get("group_id") or "").strip()
+            if not gid:
+                continue
+            if headers and headers[-1]["group_id"] == gid:
+                headers[-1]["end"] = idx
+                headers[-1]["rect"] = headers[-1]["rect"].united(rect)
+            else:
+                headers.append({"group_id": gid, "title": str(meta.get("group_name") or gid), "color": str(meta.get("group_bg_color") or ""), "start": idx, "end": idx, "rect": QRect(rect)})
+        return headers
 
     # ------------------------------------------------------------------
     # Qt 重写
@@ -379,8 +408,23 @@ class WrappingTabBar(QTabBar):
 
             # 自绘关闭按钮，放在所有 tab shape/title 之后
             self._paint_close_buttons(p)
+            self._paint_group_headers(p)
         finally:
             p.end()
+
+    def _paint_group_headers(self, p: QPainter) -> None:
+        p.save()
+        try:
+            for header in self._group_headers:
+                rect = header["rect"].adjusted(0, 0, 0, 0)
+                top = QRect(rect.left(), rect.top(), rect.width(), 4)
+                color = QColor(header.get("color") or "#60a5fa")
+                p.fillRect(top, color)
+                label_rect = QRect(rect.left() + 6, rect.top() + 4, min(120, rect.width() - 10), 14)
+                p.setPen(QColor("#1f2937"))
+                p.drawText(label_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), header.get("title", ""))
+        finally:
+            p.restore()
 
     def _paint_custom_tab_background(self, p: QPainter, idx: int, rect: QRect, opt: QStyleOptionTab) -> None:
         color = self._tab_bg_colors.get(idx)
@@ -457,7 +501,18 @@ class WrappingTabBar(QTabBar):
     # 鼠标事件 - 关闭命中优先 / 自定义选中 / 拖动 / 中键关闭
     # ------------------------------------------------------------------
     def mousePressEvent(self, event: QMouseEvent):
+        if event.button() == Qt.MouseButton.RightButton:
+            gid = self._group_at(event.pos())
+            if gid:
+                self.groupHeaderContextMenuRequested.emit(gid, self.mapToGlobal(event.pos()))
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton:
+            gid = self._group_at(event.pos())
+            if gid:
+                self.groupHeaderClicked.emit(gid)
+                event.accept()
+                return
             close_hit = self._close_hit(event.pos())
             if close_hit >= 0:
                 self._press_close_idx = close_hit
@@ -507,6 +562,8 @@ class WrappingTabBar(QTabBar):
             if not self._dragging and delta >= QApplication.startDragDistance():
                 self._dragging = True
             if self._dragging:
+                if self._press_idx >= 0 and not self.rect().contains(event.pos()):
+                    self.tabDraggedOutOfGroup.emit(self._press_idx)
                 if not self.rect().adjusted(-16, -16, 16, 16).contains(event.pos()):
                     self._start_external_drag()
                     event.accept()
@@ -569,6 +626,11 @@ class WrappingTabBar(QTabBar):
 
     def dragMoveEvent(self, event):
         if event.mimeData().hasFormat(self.RESOURCE_TAB_MIME):
+            gid = self._group_at(self._event_pos(event))
+            if gid:
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+                return
             action = self._drop_action_for_event(event)
             event.setDropAction(action)
             event.accept()
@@ -678,3 +740,16 @@ class WrappingTabBar(QTabBar):
                 best_dist = dist
                 best_idx = idx
         return best_idx
+
+    def _group_at(self, pos: QPoint) -> str:
+        for header in self._group_headers:
+            if header["rect"].contains(pos):
+                return header.get("group_id", "")
+        return ""
+        gid = self._group_at(self._event_pos(event))
+        if gid:
+            src = int(payload.get("source_tab_index", -1))
+            self.tabDroppedToGroup.emit(src, gid)
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+            return

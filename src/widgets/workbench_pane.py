@@ -501,6 +501,16 @@ class WorkbenchPane(QFrame):
             res_tab_bar.set_tab_drag_exporter(self._resource_tab_drag_payload)
         if hasattr(res_tab_bar, "tabPayloadDropped"):
             res_tab_bar.tabPayloadDropped.connect(self._on_resource_tab_payload_dropped)
+        if hasattr(res_tab_bar, "set_group_provider"):
+            res_tab_bar.set_group_provider(self._group_meta_for_tab_index)
+        if hasattr(res_tab_bar, "groupHeaderClicked"):
+            res_tab_bar.groupHeaderClicked.connect(self._toggle_group_collapsed_by_id)
+        if hasattr(res_tab_bar, "groupHeaderContextMenuRequested"):
+            res_tab_bar.groupHeaderContextMenuRequested.connect(self._show_group_header_menu)
+        if hasattr(res_tab_bar, "tabDroppedToGroup"):
+            res_tab_bar.tabDroppedToGroup.connect(self._on_tab_dropped_to_group)
+        if hasattr(res_tab_bar, "tabDraggedOutOfGroup"):
+            res_tab_bar.tabDraggedOutOfGroup.connect(self._on_tab_dragged_out_of_group)
         if hasattr(res_tab_bar, "externalTabMoveCompleted"):
             res_tab_bar.externalTabMoveCompleted.connect(self._on_resource_tab_external_move_completed)
         res_tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1089,9 +1099,18 @@ class WorkbenchPane(QFrame):
         meta = self._resource_meta(widget)
         p = meta.get("path") or ""
         title = tab_title_for_path(p) if p else "资源"
-        group_name = str(meta.get("group_name") or "").strip()
-        grouped_title = f"[{group_name}] {title}" if group_name else title
-        return f"📍 {grouped_title}" if meta.get("pinned") else grouped_title
+        return f"📍 {title}" if meta.get("pinned") else title
+
+    def _group_meta_for_tab_index(self, index: int) -> dict:
+        widget = self.resource_tabs.widget(index)
+        if not self._is_resource_widget(widget):
+            return {}
+        meta = self._resource_meta(widget)
+        return {
+            "group_id": str(meta.get("group_id") or "").strip(),
+            "group_name": str(meta.get("group_name") or "").strip(),
+            "group_bg_color": clean_color(meta.get("group_bg_color", "")),
+        }
 
     def _set_resource_tab_pinned(self, widget, pinned: bool):
         if not self._is_resource_widget(widget):
@@ -1232,12 +1251,35 @@ class WorkbenchPane(QFrame):
             return
         meta = self._resource_meta(widget)
         current = clean_color(meta.get(field, ""))
-        title_key = "workbench.tab_set_bg_color" if field == "tab_bg_color" else "workbench.tab_set_fg_color"
-        color = QColorDialog.getColor(QColor(current or "#ffffff"), self, tr(title_key))
+        if field in {"group_bg_color", "group_fg_color"}:
+            title = "设置分组颜色" if field == "group_bg_color" else "设置分组前景色"
+        else:
+            title_key = "workbench.tab_set_bg_color" if field == "tab_bg_color" else "workbench.tab_set_fg_color"
+            title = tr(title_key)
+        color = QColorDialog.getColor(QColor(current or "#ffffff"), self, title)
         if not color.isValid():
             return
         meta[field] = color.name()
         self._refresh_tab_colors()
+
+    def command_new_group(self):
+        widget = self._current_resource_widget()
+        if widget:
+            self._assign_resource_tab_group(widget)
+
+    def command_add_selected_tab_to_group(self):
+        widget = self._current_resource_widget()
+        if widget:
+            self._assign_resource_tab_group(widget)
+
+    def command_close_other_groups(self):
+        widget = self._current_resource_widget()
+        if widget:
+            self._close_other_groups(widget)
+
+    def command_save_as_workspace_layout(self):
+        if self.main_window and hasattr(self.main_window, "save_session_state"):
+            self.main_window.save_session_state()
 
     def _reset_resource_tab_colors(self, widget):
         if not self._is_resource_widget(widget):
@@ -1358,6 +1400,83 @@ class WorkbenchPane(QFrame):
         if idx >= 0:
             self.resource_tabs.setTabText(idx, self._tab_title_for_widget(widget))
         self._refresh_tab_colors()
+
+    def _toggle_group_collapsed_by_id(self, group_id: str):
+        group_id = str(group_id or "").strip()
+        if not group_id:
+            return
+        first = None
+        active = self._current_resource_widget()
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if not self._is_resource_widget(tw):
+                continue
+            meta = self._resource_meta(tw)
+            if str(meta.get("group_id") or "").strip() != group_id:
+                continue
+            if first is None:
+                first = tw
+            hidden = self.resource_tabs.tabBar().isTabVisible(i)
+            self.resource_tabs.tabBar().setTabVisible(i, not hidden)
+        if active and self._is_resource_widget(active) and str(self._resource_meta(active).get("group_id") or "").strip() == group_id:
+            idx = self.resource_tabs.indexOf(active)
+            if idx >= 0:
+                self.resource_tabs.tabBar().setTabVisible(idx, True)
+        elif first is not None:
+            self.resource_tabs.setCurrentWidget(first)
+            idx = self.resource_tabs.indexOf(first)
+            if idx >= 0:
+                self.resource_tabs.tabBar().setTabVisible(idx, True)
+
+    def _show_group_header_menu(self, group_id: str, global_pos: QPoint):
+        group_id = str(group_id or "").strip()
+        if not group_id:
+            return
+        target = None
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if self._is_resource_widget(tw) and str(self._resource_meta(tw).get("group_id") or "").strip() == group_id:
+                target = tw
+                break
+        if target is None:
+            return
+        menu = QMenu(self)
+        close_group = menu.addAction("关闭组")
+        close_group.triggered.connect(lambda *_: self._close_group_tabs(target))
+        move_group = menu.addAction("移动组到末尾")
+        move_group.triggered.connect(lambda *_: self._reflow_resource_tabs_by_group(target))
+        rename = menu.addAction("重命名组")
+        rename.triggered.connect(lambda *_: self._assign_resource_tab_group(target))
+        recolor = menu.addAction("组改色")
+        recolor.triggered.connect(lambda *_: self._set_resource_tab_color(target, "group_bg_color"))
+        menu.exec(global_pos)
+
+    def _on_tab_dropped_to_group(self, source_index: int, group_id: str):
+        if not (0 <= int(source_index) < self.resource_tabs.count()):
+            return
+        widget = self.resource_tabs.widget(int(source_index))
+        if not self._is_resource_widget(widget):
+            return
+        dst_name = group_id
+        for i in range(self.resource_tabs.count()):
+            tw = self.resource_tabs.widget(i)
+            if self._is_resource_widget(tw):
+                m = self._resource_meta(tw)
+                if str(m.get("group_id") or "").strip() == group_id:
+                    dst_name = str(m.get("group_name") or group_id).strip()
+                    break
+        meta = self._resource_meta(widget)
+        meta["group_id"] = group_id
+        meta["group_name"] = dst_name
+        self._reflow_resource_tabs_by_group(widget)
+        self._refresh_tab_colors()
+
+    def _on_tab_dragged_out_of_group(self, source_index: int):
+        if not (0 <= int(source_index) < self.resource_tabs.count()):
+            return
+        widget = self.resource_tabs.widget(int(source_index))
+        if self._is_resource_widget(widget):
+            self._clear_resource_tab_group(widget)
 
     def _on_resource_tab_bar_context_menu(self, pos: QPoint):
         tab_bar = self.resource_tabs.tabBar()
